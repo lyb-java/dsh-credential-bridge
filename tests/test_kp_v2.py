@@ -146,6 +146,8 @@ class KpV2Tests(unittest.TestCase):
         cls.cfg_path.write_text(json.dumps(cls.cfg, ensure_ascii=False, indent=2), encoding="utf-8")
         cls.env = os.environ.copy()
         cls.env["KP_STATE_DIR"] = str(cls.state)
+        cls.env["PYTHONIOENCODING"] = "utf-8"
+        cls.env["PYTHONUTF8"] = "1"
         cls.start_broker(with_password=True)
 
     @classmethod

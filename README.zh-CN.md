@@ -6,7 +6,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.2.0`，在 DSH 0.3.0-rc.x / Node 20+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。
+> 状态：`0.2.0`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。
 
 ## 为什么
 
@@ -55,7 +55,7 @@
 ## 环境要求
 
 - DeepSeek Harness，支持 bundle（`>=0.3.0-rc.1 <0.4.0`）。
-- Node.js 20+（构建插件）。
+- Node.js 22+（构建插件，pnpm 11）。
 - Python 3.10+（broker 仅用标准库；3.12+ 实测）。
 - KeePassXC CLI 2.7+ 在 `PATH` 上，或在 `config.json:keepassxc_cli` 填绝对路径。
 - Windows 才能用 DPAPI 快速解锁与锁屏/唤醒检测；其他平台手动解锁、无 DPAPI/Windows 监测。

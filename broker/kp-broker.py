@@ -2093,6 +2093,13 @@ def load_config(path: Path) -> dict:
 
 
 def main() -> int:
+    # CI runners and Windows pipes often default to a legacy code page; force
+    # UTF-8 for stdout/stderr so Chinese status/error messages never crash.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="kp-broker 凭证 broker")
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--database", default=None, help="覆盖配置里的库路径")

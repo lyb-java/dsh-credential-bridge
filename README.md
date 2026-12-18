@@ -6,7 +6,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.2.0` — verified with DSH 0.3.0-rc.x, Node 20+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations).
+> Status: `0.2.0` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations).
 
 ## Why
 
@@ -55,7 +55,7 @@ Master-password unlock/lock/remember/forget and approval decisions are **not** t
 ## Requirements
 
 - DeepSeek Harness with bundle support (`>=0.3.0-rc.1 <0.4.0`).
-- Node.js 20+ for building the plugin.
+- Node.js 22+ for building the plugin (pnpm 11).
 - Python 3.10+ (3.12+ tested) for the broker; standard library only.
 - KeePassXC CLI 2.7+ on `PATH`, or an absolute path in `config.json:keepassxc_cli`.
 - Windows for DPAPI quick-unlock and lock-screen/resume detection. Other platforms can use manual unlock; they skip DPAPI and Windows-only watchers.
