@@ -1,5 +1,9 @@
 # dsh-credential-bridge（凭证桥）
 
+[![CI](https://github.com/lyb-java/dsh-credential-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/lyb-java/dsh-credential-bridge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![DeepSeek Harness plugin](https://img.shields.io/badge/DeepSeek%20Harness-plugin-2ea4ff)](https://github.com/lyb-java/dsh-credential-bridge)
+
 **给 DeepSeek Harness（DSH）用的凭证工作台：AI 只可用，不可见。**
 
 这是一个 DSH 原生插件 + 本地 Python broker。broker 在内存里解锁 KeePassXC `.kdbx`，只暴露“使用”能力：列条目元数据、代发 HTTP、用注入密码跑白名单命令、算 TOTP、读取/校验审计日志。模型永远拿不到密码；解锁、锁定、改策略、审批未知主机、自检都在 DSH 面板里由人完成。

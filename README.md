@@ -1,5 +1,9 @@
 # dsh-credential-bridge
 
+[![CI](https://github.com/lyb-java/dsh-credential-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/lyb-java/dsh-credential-bridge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![DeepSeek Harness plugin](https://img.shields.io/badge/DeepSeek%20Harness-plugin-2ea4ff)](https://github.com/lyb-java/dsh-credential-bridge)
+
 **A credential workbench for DeepSeek Harness (DSH): AI can use secrets, never read them.**
 
 A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `.kdbx` vault in memory and exposes only *usage* operations: list entry metadata, send an HTTP request, run a whitelisted CLI with a password injected, compute a TOTP code, and read/verify the audit log. The model never receives a password. The DSH panel is where a human unlocks, locks, edits policy, approves unknown hosts, and runs diagnostics.

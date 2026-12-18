@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BROKER = ROOT / "broker"
+BROKER = ROOT / "broker" if (ROOT / "broker" / "kp-broker.py").is_file() else ROOT
 
 
 def find_keepassxc_cli() -> Path | None:
