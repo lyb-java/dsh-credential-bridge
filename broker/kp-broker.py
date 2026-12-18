@@ -1097,6 +1097,14 @@ def validate_argv(cfg: dict, argv: list[str]) -> str | None:
                 return f"curl 参数 {a!r} 含被禁止的短选项 {hit_curl}（代理/跟随重定向）"
         if prog == "ssh" and (a in ("-J", "--jump") or a.startswith("-J") or a.startswith("--jump")):
             return "ssh 的跳板选项 -J/--jump 被禁止"
+        if prog == "ssh" and (a == "-F" or a.startswith("-F") or a.startswith("--config")):
+            return "ssh 的 -F 配置文件选项被禁止（可能通过 ProxyCommand 绕过目标策略）"
+        if prog in ("mysql", "psql") and a.startswith("--"):
+            db_head = a.split("=", 1)[0].lower()
+            if prog == "mysql" and (db_head.startswith("--defaults-") or db_head in ("--login-path", "--protocol")):
+                return f"mysql 选项 {db_head!r} 被禁止（可能从配置文件/登录路径改目标）"
+            if prog == "psql" and db_head == "--service":
+                return "psql 的 --service 选项被禁止（可能从服务文件改目标）"
         if a in denied_flags:
             return f"参数 {a!r} 被禁止（会回显凭据）"
         if a.startswith("-") and "=" in a:

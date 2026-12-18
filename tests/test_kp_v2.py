@@ -736,6 +736,9 @@ class KpV2Tests(unittest.TestCase):
         self.assertIsNotNone(mod.validate_argv(self.cfg, ["curl", "-sL", "http://127.0.0.1/"]))
         self.assertIsNotNone(mod.validate_argv(self.cfg, ["curl", "--proxy=http://x", "http://127.0.0.1/"]))
         self.assertIsNotNone(mod.validate_argv(self.cfg, ["ssh", "-J", "jump.example", "host"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["ssh", "-F", "evil.conf", "host"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["mysql", "--defaults-file=evil.cnf", "-e", "select 1"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["psql", "--service=evil", "-c", "select 1"]))
 
         hosts, err = mod.extract_destinations_strict(
             ["curl", "-s", "-H", "X: http://not-a-target.example/", "example.com:8443/x"])
