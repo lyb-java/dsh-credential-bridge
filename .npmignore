@@ -1,0 +1,52 @@
+# npm/pnpm pack ignore list. Keep this stricter than .gitignore:
+# ignored working-tree files must never enter a release tarball.
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.tgz
+*.zip
+coverage/
+.tmp/
+tmp/
+
+# Credentials / runtime state — NEVER PACK
+/broker/config.json
+/broker/config.json.*
+/broker/config.json.bak*
+/broker/config.json.tmp*
+*.kdbx
+*.kdbx-wal
+*.kdbx-old
+*.key
+*.keyx
+*.pem
+*.ppk
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.psafe3
+token
+master.dpapi
+audit.log
+audit.log.*
+broker.log
+*.log
+*.pid
+*.lock
+.env
+.env.*
+*.local.json
+AGENTS.local.md
+
+# Local tooling metadata
+.github/
+.npmrc
+pnpm-workspace.yaml
+pnpm-lock.yaml
+.pnpm-store/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

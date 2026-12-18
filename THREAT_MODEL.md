@@ -1,0 +1,61 @@
+# Threat model
+
+This document describes what `dsh-credential-bridge` protects, what it does not protect, and the assumptions behind those claims. It is intentionally conservative: the project's core promise is *the model never receives a password*, not "the machine is impenetrable".
+
+## Assets
+
+1. **Master password** — unlocks the KeePassXC `.kdbx`. It exists in broker memory while unlocked; optionally a DPAPI-encrypted copy exists at `%LOCALAPPDATA%/kp-broker/master.dpapi` when the user opts in.
+2. **Entry secrets** — passwords, TOTP seeds, SSH private keys stored in the kdbx, and API tokens or session secrets derived from them.
+3. **Broker authority** — the bearer token file (`token`), the unlocked broker process, and accumulated in-memory grants (`until_lock` host approvals).
+4. **Integrity evidence** — the audit log hash chain and its verification result.
+
+## Actors and trust boundaries
+
+| Actor | Position | Trust |
+|---|---|---|
+| The AI model / tool caller | Sends `cred_*` tool calls and reads their results | **Untrusted for disclosure.** It must be able to *use* credentials under policy but never obtain their plaintext. |
+| The human user | Types the master password in the DSH panel, approves unknown hosts, edits policy | Trusted. Unlock, lock, remember/forget and approval decisions are UI-only; they are never exposed as tools or command inputs. |
+| DSH Host (Node) | Mediates panel routes and tool calls over loopback to the broker | Trusted local component, with a small attack surface: admits only authenticated, same-origin POSTs; never returns passwords; does not log request bodies. |
+| Broker process (Python) | Holds the master password while unlocked, calls `keepassxc-cli`, executes whitelisted tools/HTTP | Trusted code. Its memory and process are part of the trust boundary. |
+| Other local processes running as **the same Windows user** | Can read `%LOCALAPPDATA%\kp-broker\token`, attach to the broker, read `config.json`, etc. | **Inside the user's security boundary.** Not defended by DPAPI/token; see "Non-goals". |
+| Other Windows users / offline disk reader / remote network attacker | Do not have the user's DPAPI scope, token file or a loopback path | Outside. DPAPI scope, loopback binding and bearer auth apply. |
+
+The DSH Web UI connects over `connection.admit`-authenticated, same-origin POST requests. The brokered plugin routes reject missing authentication (fails closed), cross-site requests (`sec-fetch-site`/`Origin` check), non-POST methods and malformed JSON. Password input is sent only from the browser to the Host route and then to the broker over loopback; it is never written to tool arguments, logs, audit records or session events. The Host forwards it in memory and returns only `{ok, locked, remembered}`.
+
+## Guarantees (intended)
+
+- **No model-facing tool returns a password, SSH private key or TOTP seed.** `cred_list` returns entry metadata only. `cred_status` returns counts/flags. `cred_exec` and `cred_http` return redacted results. `cred_totp` returns a short-lived code by design (documented, audited).
+- **Master password never enters conversation context.** Slash commands deliberately do not accept it; `/cred-unlock` only points to the panel.
+- **Redaction is applied by the broker to what it returns.** Variants covered: raw secret, base64, base64url, URL quote/quote_plus, JSON-escaped, hex, and derived strings that contain a secret (e.g. `user:password` passed to curl, Basic auth header). This is best-effort data loss prevention, not a cryptographic impossibility: new encodings could evade pattern replacement, so the broker also constrains *which programs and destinations* can be used.
+- **Host policy is enforced at the point of use.** Each entry allows its URL host plus `policy.entry_hosts` and `default_allow_hosts`. Unknown hosts are denied or require human approval according to policy. `until_lock` grants are in-memory, visible in the panel, individually revocable, and cleared on lock, config reload that changes vault, timeout, or process exit.
+- **Approval is human-only and fail-closed.** The overlay/panel decisions call `/approvals/decide`; the AI has no tool for it. Esc denies; focus is placed on the card, not an allow button; a timeout, lock, or missing page auto-denies. If `approval_mode` is not `dsh` while approval is enabled, requests use the desktop `kp-approve.py` dialog instead; the panel warns about the mismatch.
+- **Unlock is explicit.** After the user locks or the lock timeout fires, memory contains no master password and usage endpoints return HTTP 423 until the user unlocks (or a restart uses the remembered DPAPI copy: that is the user's earlier explicit opt-in). Wrong passwords are rate-limited and locked out after configured attempts.
+- **Audit entries are hash-chained.** Each record includes `seq`, `prev`, `hash` over the record body. `audit verify` recomputes the chain and reports `first_bad`. Truncation at the end is not discovered by this check (the chain itself has no external anchor); losing the tail looks like a shorter log. The chain is tamper-evident, not tamper-proof for someone who can also rewrite the whole file.
+- **Optional lock triggers.** Idle lock measures broker activity (health/approval/policy polls do not count). Lock-on-lock-screen probes the Windows input desktop; lock-on-resume compares wall-clock elapsed vs monotonic elapsed. Both are best-effort; test your environment.
+
+## Non-goals / not defended
+
+- **Same-user malicious processes and administrators.** They can read the token file, inspect `config.json`, dump broker memory, use the broker API as the user, or modify the audit log and recompute the chain. DPAPI protects at rest against other accounts/offline copies, not against code running as you. If you need real isolation, run the broker under a separate Windows account or VM with ACL separation (see the broker README/AGENTS notes in your own deployment).
+- **Malware, keyloggers, screenshots, and shoulder-surfing** while you type the master password in the panel.
+- **Browser autofill/automatic web login.** There is no browser extension or password-field filling. The agent cannot log into arbitrary web apps with this project. (Providing a credential to an API via `cred_http` is supported.)
+- **Protecting data from the destination you send it to.** If the agent is permitted to send a secret to a host, that host receives it by design. Host allowlists should be configured before enabling enforcement/approval. The example config starts strict.
+- **Malicious or compromised KeePassXC CLI, Python, Node, DSH, or OS.** These are dependencies in the trusted computing base.
+- **Arbitrary command execution.** The broker restricts `cred_exec` to configured commands, rejects dangerous flags/substrings, and prevents shell/interpreter use by default. An allowed command can still have its own dangerous options; review your allowlist and keep the defaults.
+- **Unlimited exfiltration through allowed tools.** A model could intentionally encode a secret in a request to an allowed host if it could read the secret in the first place (it cannot through tool outputs) or trick a whitelisted command. Redaction is defense-in-depth, not a formal information-flow proof.
+- **Anchored/tamper-proof audit logs.** No remote append-only store/WORM is included.
+
+## Cryptography and storage
+
+- **Vault:** KeePassXC `.kdbx` encryption and KDF are used through `keepassxc-cli`. The broker never exports or logs the password field; `export -f xml` output is parsed in memory and Password is skipped; `has_totp` is a boolean only.
+- **DPAPI:** Windows `CryptProtectData` current-user scope, with extra entropy bound to the normalized absolute vault path; optional and off unless the user chooses "Remember the master password" / `kp unlock --remember`. Anyone with the same Windows account or administrator access can decrypt it; DPAPI does not defend a compromised logged-in session. The file is gitignored and never returned by the UI; diagnostics expose only existence/timestamp.
+- **Bearer token:** random 32-byte URL-safe token stored in the state dir (`token`), checked with constant-time compare. Loopback binding + `Origin` rejection + Host allow are extra defenses. The Host reads it server-side only; it never reaches the browser or model.
+- **Audit log:** JSONL in the state dir, hash-chained; no passwords or private keys are intentionally written. Entry names, host names, argv placeholders and status codes are recorded.
+
+## Operational guidance
+
+1. Use the panel's **Remember** option only on a machine/account where you accept DPAPI's same-user tradeoff.
+2. Prefer the example configuration's strict policy; add hosts via entry URLs or the per-entry allowlist rather than disabling enforcement.
+3. Review **Approvals & grants** after allowing anything `until_lock`; revoke when done, and lock when finished.
+4. Verify the audit chain periodically; inspect unexpected `exec`/`http` entries.
+5. Do not paste real secrets or screenshots of vault paths into issues, chats, or test fixtures. `pnpm secret-scan` runs on tracked/untracked non-ignored files and must stay green before every push.
+6. Treat test artifacts as public: use a throwaway kdbx with throwaway passwords only (the Python suite creates these in a temp dir).

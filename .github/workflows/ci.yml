@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    name: Plugin (typecheck / build / host tests / secret scan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Committed lib/ matches source
+        run: git diff --exit-code -- lib
+      - run: pnpm test:host
+      - run: pnpm secret-scan
+      - run: pnpm pack-check
+      - name: Python syntax check (broker)
+        run: python -m py_compile broker/*.py
+
+  broker:
+    name: Broker integration (Windows + KeePassXC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install KeePassXC
+        run: choco install keepassxc -y --no-progress
+      - name: Locate keepassxc-cli
+        shell: pwsh
+        run: |
+          $roots = @(
+            "$env:ProgramFiles\KeePassXC",
+            "${env:ProgramFiles(x86)}\KeePassXC",
+            "$env:LOCALAPPDATA\Programs\KeePassXC"
+          )
+          $found = Get-ChildItem -Path $roots -Filter keepassxc-cli.exe -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $found) { throw "keepassxc-cli.exe was not found after installing KeePassXC" }
+          Write-Host "Using $found"
+          "KP_KEEPASSXC_CLI=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run broker regression suite
+        run: python tests/test_kp_v2.py -v

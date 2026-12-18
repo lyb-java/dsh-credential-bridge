@@ -1,0 +1,61 @@
+# Dependencies and local tooling
+node_modules/
+.pnpm-store/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.tgz
+*.zip
+npm-debug.log*
+pnpm-debug.log*
+
+# ---- Credentials and runtime state: NEVER COMMIT ----
+# Broker config may contain private vault paths and command overrides.
+/broker/config.json
+/broker/config.json.*
+/broker/config.json.bak*
+/broker/config.json.tmp*
+# KeePass databases and key files of any kind.
+*.kdbx
+*.kdbx-wal
+*.kdbx-old
+*.key
+*.keyx
+*.pem
+*.ppk
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdb
+*.psafe3
+# Runtime auth tokens, DPAPI blobs, logs and lock files.
+token
+master.dpapi
+audit.log
+audit.log.*
+broker.log
+*.log
+*.pid
+*.lock
+# Environment files and local overrides.
+.env
+.env.*
+*.local.json
+AGENTS.local.md
+config.local.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
+
+# Test and build scratch output (lib/ is intentionally tracked for DSH installs)
+coverage/
+.tmp/
+tmp/
+*.tmp

@@ -1,0 +1,103 @@
+{
+  "name": "dsh-credential-bridge",
+  "version": "0.2.0",
+  "private": false,
+  "type": "module",
+  "packageManager": "pnpm@11.22.0",
+  "description": "Credential bridge for DeepSeek Harness: native panel, approvals, and audited credential tools backed by a local kp-broker. Passwords never reach the model.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lyb-java/dsh-credential-bridge.git"
+  },
+  "homepage": "https://github.com/lyb-java/dsh-credential-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/lyb-java/dsh-credential-bridge/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "credential-broker",
+    "keepassxc",
+    "security",
+    "totp",
+    "mcp-alternative"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "src/",
+    "scripts/build.mjs",
+    "scripts/pack-check.mjs",
+    "scripts/secret-scan.mjs",
+    "scripts/stub-dsh-tools.mjs",
+    "scripts/tool-smoke.mjs",
+    "broker/kp-broker.py",
+    "broker/kp.py",
+    "broker/kp_win.py",
+    "broker/kp-approve.py",
+    "broker/kp-hello.ps1",
+    "broker/config.example.json",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "tests/host-routes.test.mjs",
+    "tests/test_kp_v2.py",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "THREAT_MODEL.md",
+    "THREAT_MODEL.zh-CN.md",
+    "LICENSE",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/host-routes.test.mjs && node scripts/tool-smoke.mjs && node scripts/secret-scan.mjs && node scripts/pack-check.mjs",
+    "test:host": "node tests/host-routes.test.mjs && node scripts/tool-smoke.mjs",
+    "test:broker": "python tests/test_kp_v2.py",
+    "secret-scan": "node scripts/secret-scan.mjs",
+    "pack-check": "node scripts/pack-check.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "react": "^18.2.0 || ^19.0.0"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

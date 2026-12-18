@@ -1,0 +1,9 @@
+# DSH Credential Bridge — native Host + Client bundle.
+# Host: registers cred_* tools and same-origin /api/dsh-kp-bridge/* routes that
+#       talk to the local kp-broker (127.0.0.1:18765 by default).
+# Client: sidebar entry "凭证桥 / Credential bridge", full workbench page, and
+#       the shell.overlay approval card.
+- insert:
+    - id: dsh-credential-bridge
+      name: 'dsh-credential-bridge'
+      config: {}

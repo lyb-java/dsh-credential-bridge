@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Credential bridge",
+    "description": "A native credential workbench for the local kp-broker (KeePassXC .kdbx). Open it from the sidebar key icon: browse and search entries, copy usernames, view TOTP codes with a countdown ring, edit access policy (host allowlists, unknown-host approvals, idle/sleep/screen-lock auto-lock), review audit logs with filters and hash-chain verification, handle approvals, revoke until-lock grants, and run diagnostics. Registers six usage-only tools: cred_status, cred_list, cred_http, cred_exec, cred_totp, cred_audit. Master passwords are entered only in the panel's password field and never returned to the model; unlocking, locking, remembering and approval decisions are human-only. Slash commands /cred-status, /cred-lock and /cred-unlock are available. Requires Python 3 and keepassxc-cli; DPAPI and lock-screen detection are Windows-only. Browser autofill/auto-login is not included.",
+    "detail": "docs/DETAIL.md"
+  }
+}

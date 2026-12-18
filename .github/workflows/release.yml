@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify tag and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Committed lib/ matches source
+        run: git diff --exit-code -- lib
+      - run: pnpm test:host
+      - run: pnpm secret-scan
+      - run: pnpm pack-check
+      - name: Tag matches package.json version
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const tag = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            if (pkg.version !== tag) {
+              console.error("tag " + tag + " does not match package.json " + pkg.version);
+              process.exit(1);
+            }
+            console.log("releasing " + tag);
+          '
+
+  github-release:
+    name: GitHub Release
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: pnpm install --frozen-lockfile
+      - name: Pack (never includes ignored runtime config/secrets)
+        run: pnpm pack
+      - name: Double-check tarball has no forbidden files
+        run: |
+          set -e
+          tar -tzf dsh-credential-bridge-*.tgz > /tmp/pack-files.txt
+          cat /tmp/pack-files.txt
+          if grep -E '(^|/)(config\.json|token|master\.dpapi|audit\.log|broker\.log)(\.bak.*|\.tmp.*)?$|\.(kdbx|key|pem|ppk|p12|pfx|jks|keystore|psafe3)$|(^|/)\.env' /tmp/pack-files.txt; then
+            echo "Refusing to release: tarball contains forbidden files" >&2
+            exit 1
+          fi
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes ./dsh-credential-bridge-*.tgz

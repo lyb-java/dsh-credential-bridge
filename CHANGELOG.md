@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+
+## [0.2.0] — 2026-12-18
+
+First public release, extracted from a private DSH credential-bridge plugin and sanitized for open source.
+
+### Added
+
+- **DSH native credential workbench** with six tabs: Overview, Credentials, Access policy, Audit log, Approvals & grants, Diagnostics.
+- **Credentials tab**: search across path/title/username/URL, copy username with "Copied" feedback, per-entry allowed hosts, last-used time / use count, TOTP tag with current code + countdown ring (auto-fetch up to 24 TOTP entries, manual button for others).
+- **Visual policy editor** with confirmation: `host_enforcement`, `approve_unknown_hosts`, `approval_mode`, `approval_timeout_sec`, idle auto-lock minutes (default **30**, `0` disables), `lock_on_lock_screen`, `lock_on_resume`, and per-entry `entry_hosts` tag add/remove. Saves atomically with `config.json.bak` backup and hot-reloads without dropping the unlock state.
+- **Broker HTTP API**: `GET /policy`, `POST /policy` (whitelisted fields only, never vault paths), `GET /approvals` now includes decided history + grants, `POST /grants/revoke`, `POST /audit/verify`, filtered `GET /audit?action=&entry=`, health timestamps (`remembered_at`, `unlocked_at`, `last_activity_sec`), `/list` enrichment (`has_totp`, `allowed_hosts`, `last_used`, `use_count`) with no password/TOTP-seed exposure.
+- **Auto-lock**: idle lock default changed to 30 minutes; optional best-effort Windows lock-screen watcher and sleep/resume detector; grants and pending approvals are denied/cleared on lock.
+- **Approval experience**: countdown progress ring in overlay + panel, best-effort beep/desktop notification on new pending request, pending list in panel with decisions, decided history (once / until_lock / deny / timeout), grant list with one-click revoke. Polling pauses while the page is hidden.
+- **Diagnostics & repair**: self-check rows for broker, vault, script/config/token files, DPAPI blob, Python interpreter and audit chain; confirmed broker restart via `/shutdown` + relaunch, with DPAPI auto-unlock.
+- **Slash commands**: `/cred-status`, `/cred-lock`, `/cred-unlock` (human-only, no master password acceptance in command text).
+- **Sidebar status dot**: green unlocked, amber locked, red pending approval, grey offline.
+- **UI polish & accessibility**: spinner buttons, auto-dismissing closable toasts, skeleton loaders, collapsible error details, relative timestamps with absolute tooltips, tab arrow/Home/End keyboard navigation, reduced-motion media query, ARIA roles/labels, responsive narrow layout.
+- **Extraction for open source**: standalone repo with `broker/` (sanitized Python broker), plugin source + built `lib/`, MIT license, English and Chinese READMEs, `SECURITY.md`, `THREAT_MODEL.md`/`THREAT_MODEL.zh-CN.md`, localized plugin detail documents and preview artwork, CHANGELOG, CI workflows, route contract tests, secret-scan guard and `.gitignore` rules for vault/key/token/config artifacts.
+
+### Changed
+
+- Package renamed from the private `@local/dsh-kp-bridge` to `dsh-credential-bridge`; bundle/plugin row/client ids updated. Default broker directory is now `<package root>/broker` (overridable via plugin config or `KP_BROKER_DIR`); no personal paths are baked in.
+- `startBroker()` now passes `--config`/`--port` explicitly, discovers Python generically (config → `KP_PYTHON` → `where`/`py -0p`/PATH), skips the Microsoft Store stub, and appends stdout/stderr to `<stateDir>/broker.log`.
+- `startBroker()` launch arguments optionally include `--database` from plugin config for a per-plugin vault path.
+- Broker config relative paths resolve relative to `config.json`'s directory (optional `paths_root` / `KP_WORKSPACE_ROOT` override; `~`/env expansion); `keepassxc_cli` can be a bare command resolved through PATH.
+- `tests/test_kp_v2.py` is portable: finds `keepassxc-cli` via `KP_KEEPASSXC_CLI`/PATH/common install paths and runs from `broker/` layout.
+
+### Fixed
+
+- Duplicate entry paths (allowed by KeePassXC) could leave stale rows in the credentials list after filtering; list keys now include index and username.
+- DSH Host `BrokerClient.status()` now reads live `/policy` from the broker when online and falls back to `config.json` when offline; pending approval count is included for the sidebar badge.
+- Unlock response never echoes the submitted password; failed policy saves do not modify live config.
+
+### Security baseline
+
+- No vaults, SSH private keys, runtime tokens, DPAPI blobs, audit logs, broker logs or personal `config.json` are included. CI runs `pnpm secret-scan`.
+- The six model tools remain usage-only; unlock/lock/remember/forget and approval decisions stay UI-only. See `THREAT_MODEL.md`.
+
+### Known gaps
+
+- No browser autofill/auto-login; TOTP seed never leaves broker and `cred_totp` returns only short-lived code; approvals are polled (no SSE); DPAPI/lock-screen/resume features are Windows-only; same-user process isolation is out of scope.
+
+## [0.1.0] — internal (not published)
+
+- Initial private DSH plugin and broker v2 baseline: DPAPI remember, idle lock, `/http`, host policy, approvals, TOTP, hash-chained audit, Tk panel compatibility, SSH agent helpers and tests.
