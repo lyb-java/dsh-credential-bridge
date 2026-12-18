@@ -7,15 +7,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const raw = execFileSync("npm pack --dry-run --json --silent", {
+const options = {
   cwd: root,
   encoding: "utf8",
   maxBuffer: 32 * 1024 * 1024,
   stdio: ["ignore", "pipe", "ignore"],
-  // npm is a .cmd shim on Windows; a shell is required to spawn it. The command
-  // string above is constant, so no caller-controlled input is interpolated.
-  shell: process.platform === "win32",
-});
+};
+// npm is a .cmd shim on Windows; a shell is required to spawn it. The command
+// string above is constant, so no caller-controlled input is interpolated.
+// On POSIX, pass argv directly (a single command string would be an ENOENT).
+const raw =
+  process.platform === "win32"
+    ? execFileSync("npm pack --dry-run --json --silent", { ...options, shell: true })
+    : execFileSync("npm", ["pack", "--dry-run", "--json", "--silent"], options);
 const parsed = JSON.parse(raw);
 const files = (parsed[0]?.files || []).map((f) => String(f.path).replace(/\\/g, "/"));
 const forbidden = [
