@@ -156,7 +156,7 @@ python broker/kp.py audit verify
 | GET | `/audit?tail=&action=&entry=` | 筛选后的审计尾部（最多 1000）。 |
 | POST | `/audit/verify` | 重算整条哈希链。 |
 | POST | `/index` | 重建只含元数据的 Markdown 索引。 |
-| POST | `/write` 系列（`/add`、`/edit`、`/attach`、`/mkdir`） | 可选写入（受 `write.enabled` 控制），未暴露为 DSH 工具。 |
+| POST | `/mkdir`、`/add`、`/edit`、`/attach` | 可选写入（受 `write.enabled` 控制），未暴露为 DSH 工具。 |
 | POST | `/ssh-load`、`/ssh-clear`，GET `/ssh-list` | 载入/清空/列出 OpenSSH agent 密钥；私钥只落临时文件后覆写删除。未暴露为 DSH 工具。 |
 | POST | `/shutdown` | 优雅退出（面板重启用）。 |
 

@@ -158,7 +158,7 @@ All endpoints require `Authorization: Bearer <token>` from the state directory, 
 | GET | `/audit?tail=&action=&entry=` | Filtered audit tail (max 1000). |
 | POST | `/audit/verify` | Recompute the whole hash chain. |
 | POST | `/index` | Rebuild the metadata-only Markdown index. |
-| POST | `/write` family (`/add`, `/edit`, `/attach`, `/mkdir`) | Optional broker-side writes (gated by `write.enabled`). Not exposed as DSH tools. |
+| POST | `/mkdir`, `/add`, `/edit`, `/attach` | Optional broker-side writes (gated by `write.enabled`). Not exposed as DSH tools. |
 | POST | `/ssh-load`, `/ssh-clear`, GET `/ssh-list` | Load/clear/list keys in the OpenSSH agent; private keys are only materialized as a transient file and overwritten. Not exposed as DSH tools. |
 | POST | `/shutdown` | Graceful stop (used by the panel's restart). |
 
