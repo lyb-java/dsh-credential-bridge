@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.2.0`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。
+> 状态：`0.2.1`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -49,8 +49,8 @@
 |---|---|
 | `cred_status` | 锁定状态、条目数、是否用 DPAPI 记住了主密码、策略摘要。 |
 | `cred_list` | 搜索/列出条目，只返回 `路径 / 用户名 / URL` 等元数据。 |
-| `cred_http` | **首选 HTTP(S) 方式**：broker 自己发请求，密码进认证头或 headers/body 的 `{secret}`/`{username}` 占位符，响应脱敏，默认不跟随重定向。 |
-| `cred_exec` | 白名单命令（`curl/ssh/mysql/psql/sqlcmd`）：argv 的 `{secret}` 或 `stdin_secret=true`；输出脱敏。 |
+| `cred_http` | **首选 HTTP(S) 方式**：broker 自己发请求，密码进认证头或 headers/body 的 `{secret}`/`{username}` 占位符，响应脱敏。默认不跟随重定向；`follow_redirects=true` 时只允许同主机、非降级的重定向。 |
+| `cred_exec` | 白名单命令（`curl/ssh/mysql/psql/sqlcmd`）：`argv[0]` 必须是裸命令名（不能带路径，由 broker 解析可信可执行文件）；argv 的 `{secret}` 或 `stdin_secret=true`；输出脱敏。curl 目标（含无协议 URL）严格解析；代理/重定向/改目标选项、ssh 跳板选项被拒；mysql/psql 默认主机与 DSN 主机也走策略；策略开启但无法确定目标时 fail-closed。 |
 | `cred_totp` | 当前 6–8 位 TOTP 码与剩余秒数，不返回种子。注意验证码会进入模型上下文（短时有效，仅在明确调用该工具时）。 |
 | `cred_audit` | 查看审计尾部或校验哈希链。 |
 
@@ -146,7 +146,7 @@ python broker/kp.py audit verify
 | GET | `/list`、`/search?q=` | 仅元数据（`path/title/username/url/has_totp/allowed_hosts/last_used/use_count`），不含备注、密码、TOTP 种子。 |
 | GET | `/totp?entry=` | 当前 TOTP 码与剩余秒数，写审计。 |
 | POST | `/http` | 认证 none/bearer/basic；headers/body 占位符；主机策略；响应脱敏。 |
-| POST | `/exec` | 白名单命令 + `{secret}` 或 stdin；stdout/stderr 脱敏。 |
+| POST | `/exec` | 白名单命令 + `{secret}` 或 stdin；`argv[0]` 只是命令键，由 broker 解析可信可执行文件；严格目标解析 + 主机策略 fail-closed；stdout/stderr 脱敏。 |
 | POST | `/unlock`、`/lock`、`/forget` | 锁定状态与 DPAPI 记住副本。 |
 | GET | `/policy` | 实时策略/安全快照 + 锁定前授权。 |
 | POST | `/policy` | 只接收白名单策略/安全字段；校验、备份、原子写入、热重载，绝不改库路径。 |
@@ -165,7 +165,7 @@ python broker/kp.py audit verify
 `config.example.json` 有完整字段。关键段：
 
 - `database`、`keepassxc_cli`、`index_file`、`host`、`port`：路径与回环地址。
-- `exec`：命令白名单、禁用参数/子串、超时；`-v`、`--trace`、`--libcurl`、`-K`、`-E`、`ProxyCommand` 等默认被拒。
+- `exec`：命令白名单、禁用参数/子串、超时；`-v`、`--trace`、`--libcurl`、`-K`、`-E`、`ProxyCommand` 等默认被拒。与配置无关，curl 的代理/重定向/改写目标选项（`-x/--proxy`、`-L/--location*`、`--connect-to`、`--resolve`、unix-socket 系列等）与 ssh `-J/--jump` 永远被拒，`argv[0]` 带路径一律拒绝。
 - `security`：`idle_lock_minutes`（默认 30；0=关闭）、`auto_unlock`、`require_hello`（Windows Hello 可选，取决于设备/PIN）、`lock_on_lock_screen`、`lock_on_resume`、解锁失败次数/锁定秒数。
 - `policy`：`host_enforcement`（`off`/`enforce`）、`approve_unknown_hosts`、`approval_mode`（`dsh`/`tk`）、`approval_timeout_sec`（5–600）、`entry_hosts`（`{ "条目路径或标题": ["api.example.com"] }`）、`default_allow_hosts`。
 - `http`：超时与最大响应字节。

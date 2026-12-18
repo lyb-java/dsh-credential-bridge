@@ -86,7 +86,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       headers: { type: "string", description: "可选：JSON 对象字符串，如 {\"X-Api-Key\":\"{secret}\"}；值里可用 {secret}/{username}" },
       body: { type: "string", description: "可选请求体文本；可含 {secret}" },
       timeout_sec: { type: "number", description: "可选超时秒数（1-300，默认 60）" },
-      follow_redirects: { type: "boolean", description: "是否跟随重定向，默认 false（不跟随）" },
+      follow_redirects: { type: "boolean", description: "是否跟随重定向，默认 false；只允许同主机（不跨 host、不降级 HTTPS）" },
     },
     async execute(args: any) {
       const entry = String(args.entry || "").trim();
@@ -128,10 +128,10 @@ export function registerTools(ctx: any, client: BrokerClient): void {
 
   register("cred_exec", {
     description:
-      "用凭据桥执行白名单命令（curl / ssh / mysql / psql / sqlcmd）：argv 参数里的 {secret} 由 broker 替换成条目密码，stdout/stderr 自动脱敏；不能用 shell 或解释器。优先用 cred_http 发 HTTP；仅在需要 curl 特殊参数、ssh 或数据库客户端时使用。密码会被替换进子进程 argv（进程表可能短暂可见），敏感场景用 stdin_secret=true 走 stdin。返回 rc、stdout、stderr。",
+      "用凭据桥执行白名单命令（curl / ssh / mysql / psql / sqlcmd）：argv[0] 必须是白名单里的命令名（如 curl），不能带路径；argv 里的 {secret} 由 broker 替换成条目密码，stdout/stderr 自动脱敏；不能用 shell、解释器或 ssh 跳板。curl 的代理/重定向/改写目标选项以及 mysql/psql 的默认/DSN 主机都会按主机策略校验。优先用 cred_http 发 HTTP；仅在需要 curl 特殊参数、ssh 或数据库客户端时使用。密码会被替换进子进程 argv（进程表可能短暂可见），敏感场景用 stdin_secret=true 走 stdin。返回 rc、stdout、stderr。",
     parameters: {
       entry: { type: "string", required: true, description: "凭据条目名（cred_list 返回的 path）" },
-      argv: { type: "array", required: true, items: { type: "string" }, description: "完整命令参数数组，如 [\"curl\",\"-s\",\"-u\",\"user:{secret}\",\"https://…\"]" },
+      argv: { type: "array", required: true, items: { type: "string" }, description: "完整命令参数数组，argv[0] 只能是白名单命令名（不能是路径），如 [\"curl\",\"-s\",\"-u\",\"user:{secret}\",\"https://…\"]" },
       stdin_secret: { type: "boolean", description: "true 时把密码作为 stdin 第一行（如 mysql -u root），而不是替换 {secret}" },
     },
     async execute(args: any) {

@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.2.x | Yes |
+| 0.2.1+ | Yes |
+| 0.2.0 | No — upgrade (see CHANGELOG 0.2.1 security fixes) |
 | < 0.2 | No |
 
 ## Reporting a vulnerability
@@ -37,9 +38,12 @@ The detailed model is in [THREAT_MODEL.md](THREAT_MODEL.md) (Chinese: [THREAT_MO
 - Unlock / lock / remember / forget / approval decisions are UI-only operations; there is no agent tool to grant authority.
 - Broker routes are loopback-only, require the state-dir bearer token, reject browser `Origin` headers and apply same-origin/non-GET checks at the DSH Host layer (`connection.admit`, same-origin POST, malformed-JSON rejection). Missing host auth fails closed (HTTP 503).
 - Host allowlisting and unknown-host approvals are enforced in the broker at the point of use. `until_lock` grants are in-memory, listed in the panel, revocable, and cleared on lock/timeout/config vault change/process exit. Approval timeouts, lock, or no page open default-deny.
-- `cred_exec` is restricted to configured command basenames; dangerous flags/substrings (verbose, trace, libcurl, config-file flags, ProxyCommand-style hooks, shells/interpreters) are denied by default. `cred_http` is preferred for HTTP(S).
+- `cred_exec` is restricted to configured command basenames; `argv[0]` must be a bare allowlisted command name (no paths/drive letters/separators) and the broker resolves the executable from trusted configuration/PATH. Dangerous flags/substrings (verbose, trace, libcurl, config-file flags, ProxyCommand/ProxyJump-style hooks, shells/interpreters) are denied. Curl proxy/redirect/destination-rewrite/SOCKS/unix-socket options and ssh jump options are denied in code regardless of config. Curl targets (including scheme-less URLs) are strictly parsed; policy-enabled `cred_exec` calls with no determinable destination fail closed; mysql/psql defaults and DSN hosts are checked. `cred_http` is preferred for HTTP(S).
+- `cred_http` redirects are off by default. If `follow_redirects` is requested, only same-host, non-downgrading redirects are followed; cross-host redirects are refused and audited.
 - Redaction covers raw/URL/hex/base64/JSON variants and derived auth headers, but is data-loss-prevention, not a formal information-flow proof.
 - Audit records are hash-chained and `audit verify` reports `first_bad`; the chain is tamper-evident, not externally anchored. Same-user processes are inside the trust boundary (see threat model).
+- The HTTP metadata API never exposes entry notes (the legacy `?notes=1` query is ignored), passwords, private keys or TOTP seeds.
+- A runtime `--database`/plugin `config.database` override is preserved across policy saves/hot reloads (does not silently lock or switch vaults).
 - DPAPI and the Windows lock-screen/resume watchers are optional, Windows-only conveniences; DPAPI binds to the current Windows user plus the normalized vault path. Same-user processes and administrators can still access memory/DPAPI; use a separate account or VM for hard isolation.
 
 ## Hardening checklist for users

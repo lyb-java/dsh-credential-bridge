@@ -31,7 +31,14 @@
       "--config",
       "--libcurl",
       "-E",
-      "--dump-header"
+      "--dump-header",
+      "-L",
+      "--location",
+      "--location-trusted",
+      "-x",
+      "--proxy",
+      "--connect-to",
+      "--resolve"
     ],
     "denied_substrings": [
       "ProxyCommand",

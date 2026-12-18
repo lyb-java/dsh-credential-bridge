@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] — 2026-12-18
+
+Security hardening after an independent review of 0.2.0. **Upgrade strongly recommended.** No protocol or package-name changes.
+
+### Security
+
+- **`cred_exec` executable-path bypass (critical)**: `argv[0]` is now a bare command *key* only. Paths, drive letters, separators and NULs are rejected; the broker resolves the executable itself from trusted `command_overrides`, an explicitly allowlisted absolute path, or `PATH`. `Vault.run_with_secret` no longer executes a model-supplied path.
+- **Host-policy bypass via curl/db targets (critical)**: curl argv is parsed with a strict, option-aware parser covering scheme-less URLs, `--url`, multiple URLs and placeholders in query strings. Proxy, redirect, destination-rewrite, SOCKS and unix-socket options (`-x/--proxy*`, `-L/--location*`, `--connect-to`, `--resolve`, …) are denied in code independently of `config.exec.denied_flags`; `ssh -J/--jump` and `ProxyJump` are denied. For `cred_exec`, policy-enabled commands with no determinable destination fail closed; mysql/psql default hosts and DSN/URI/conninfo hosts and sqlcmd `-S tcp:host,port` are checked.
+- **`cred_http` redirect leak (high)**: `follow_redirects=true` now uses a custom redirect handler that allows only the same authorised host (host normalized without port) and rejects HTTPS→HTTP downgrade and non-http(s) targets. Cross-host redirects fail the request and are audited. Default remains no redirects.
+- **`--database` / plugin `config.database` override (high)**: the CLI/plugin database override is preserved as an immutable runtime override across `/policy` saves and `/reload`; saving policy no longer switches back to `config.json`'s database, locks the vault, or deletes `master.dpapi`.
+- **Approval/lock race**: grant checks, grant additions and lock/clear transitions share an authority lock; an approval resolving while the vault is already locked is denied and cannot leave a stale until-lock grant for the next unlock.
+- **Notes never exposed**: the legacy `/list?notes=1` query is ignored; notes (which may contain secrets) are never returned by the HTTP metadata API.
+
+### Changed
+
+- `usage_index` counts only successful `http`/`exec`/`ssh-load` uses for `last_used`/`use_count`; approvals, revokes, panel TOTP auto-fetch and blocked calls no longer inflate entry usage.
+- Tool descriptions, READMEs, example config and threat-model/security docs document the new command/target/redirect constraints.
+
+### Tests
+
+- Broker suite grew to 14 tests: executable-path rejection, scheme-less curl and redirects/rewrites, fail-closed no-target curl, mysql default/psql DSN/sqlcmd hosts, argv[0] path matrix, cross-host/same-host redirects, `?notes=1`, database override across policy saves, usage-index action filtering, and lock-during-approval grant suppression.
+
 ## [0.2.0] — 2026-12-18
 
 First public release, extracted from a private DSH credential-bridge plugin and sanitized for open source.

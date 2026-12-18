@@ -10,7 +10,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.2.0` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations).
+> Status: `0.2.1` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` is a security hardening release; see [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -49,8 +49,8 @@ These six tools are usage-only; none can return a password, private key, or TOTP
 |---|---|
 | `cred_status` | Lock state, entry count, whether DPAPI remembers the master password, policy summary. |
 | `cred_list` | Search/list entries as `path | username | url` triples only. |
-| `cred_http` | **Preferred for HTTP(S)**: broker sends the request itself; password goes into an auth header or `{secret}`/`{username}` placeholders in headers/body; response is redacted. Defaults to no redirects. |
-| `cred_exec` | Whitelisted CLI (`curl`, `ssh`, `mysql`, `psql`, `sqlcmd`): `{secret}` in argv or `stdin_secret=true`; output redacted. |
+| `cred_http` | **Preferred for HTTP(S)**: broker sends the request itself; password goes into an auth header or `{secret}`/`{username}` placeholders in headers/body; response is redacted. Redirects are off by default; with `follow_redirects=true` only same-host, non-downgrading redirects are followed. |
+| `cred_exec` | Whitelisted CLI (`curl`, `ssh`, `mysql`, `psql`, `sqlcmd`): `argv[0]` must be the bare command name (never a path; the broker resolves the executable); `{secret}` in argv or `stdin_secret=true`; output redacted. curl targets (including scheme-less URLs) are strictly parsed; proxy/redirect/destination-rewrite options and ssh jump options are denied; mysql/psql defaults and DSN hosts are policy-checked; when policy is active and no destination can be determined, the call fails closed. |
 | `cred_totp` | Current 6–8 digit TOTP code and seconds remaining; never the seed. (The code enters model context — short-lived, but visible to the agent when this tool is explicitly used.) |
 | `cred_audit` | Tail the hash-chained audit log or verify the chain. |
 
@@ -148,7 +148,7 @@ All endpoints require `Authorization: Bearer <token>` from the state directory, 
 | GET | `/list`, `/search?q=` | Metadata only (`path`, `title`, `username`, `url`, `has_totp`, `allowed_hosts`, `last_used`, `use_count`); no notes/passwords/TOTP seeds. |
 | GET | `/totp?entry=` | Current TOTP code and remaining seconds. Audited. |
 | POST | `/http` | Auth none/bearer/basic; header/body placeholders; host policy; redacted response. |
-| POST | `/exec` | Whitelisted command with `{secret}` or stdin; redacted stdout/stderr. |
+| POST | `/exec` | Whitelisted command with `{secret}` or stdin; `argv[0]` is a key resolved to a trusted executable; strict target parsing + fail-closed host policy; redacted stdout/stderr. |
 | POST | `/unlock`, `/lock`, `/forget` | Lock state and DPAPI remembered copy. |
 | GET | `/policy` | Live policy/security snapshot + until-lock grants. |
 | POST | `/policy` | Whitelisted policy/security fields only; validates, backs up, writes atomically, hot-reloads. Never edits vault paths. |
@@ -167,7 +167,7 @@ All endpoints require `Authorization: Bearer <token>` from the state directory, 
 `config.example.json` documents every field. Key sections:
 
 - `database`, `keepassxc_cli`, `index_file`, `host`, `port`: paths and loopback address.
-- `exec`: command allowlist, denied flags/substrings, timeout. Denied examples include `-v`, `--trace`, `--libcurl`, `-K`, `-E`, and `ProxyCommand`-style hooks.
+- `exec`: command allowlist, denied flags/substrings, timeout. Denied examples include `-v`, `--trace`, `--libcurl`, `-K`, `-E`, and `ProxyCommand`-style hooks. Independently of config, curl proxy/redirect/rewrite options (`-x/--proxy`, `-L/--location*`, `--connect-to`, `--resolve`, unix-socket variants, …) and ssh `-J/--jump` are always denied, and `argv[0]` paths are rejected.
 - `security`: `idle_lock_minutes` (default 30; 0 disables), `auto_unlock`, `require_hello` (optional Windows Hello; currently hardware/PIN dependent), `lock_on_lock_screen`, `lock_on_resume`, unlock attempt limit/lockout seconds.
 - `policy`: `host_enforcement` (`off`/`enforce`), `approve_unknown_hosts`, `approval_mode` (`dsh`/`tk`), `approval_timeout_sec` (5–600), `entry_hosts` (`{ "entry path or title": ["api.example.com"] }`), `default_allow_hosts`.
 - `http`: timeout and max response bytes.

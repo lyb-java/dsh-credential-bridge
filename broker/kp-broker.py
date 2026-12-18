@@ -336,6 +336,144 @@ class VaultLocked(RuntimeError):
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 
+def prog_key(value: str) -> str:
+    """Normalize a command name to a bare lowercase key (no .exe)."""
+    base = os.path.basename(str(value or "").strip()).lower()
+    return base[:-4] if base.endswith(".exe") else base
+
+
+def _safe_hostname(raw: str) -> str:
+    """Validate a hostname/IP extracted from a URL; raise ValueError if unsure."""
+    host = (raw or "").strip().lower().strip("[]")
+    if not host or len(host) > 253:
+        raise ValueError(f"无法识别 URL 主机：{raw!r}")
+    if ":" in host:
+        # IPv6 literal (urllib already validated its brackets); only hex/colon/dot.
+        if not re.fullmatch(r"[0-9a-f:.]+", host):
+            raise ValueError(f"无法识别 IPv6 主机：{raw!r}")
+        return host
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError as e:
+        raise ValueError(f"无法识别 URL 主机：{raw!r}") from e
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*", ascii_host):
+        raise ValueError(f"无法识别 URL 主机：{raw!r}")
+    return ascii_host
+
+
+# curl options that change the actual network destination or follow redirects.
+# They are denied for `cred_exec` regardless of the user's denied_flags list.
+CURL_DENIED_LONG = {
+    "--location", "--location-trusted", "--follow",
+    "--connect-to", "--resolve", "--unix-socket", "--abstract-unix-socket",
+    "--preproxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
+    "--proxy1.0", "--haproxy-protocol", "--proxy-http2",
+}
+CURL_DENIED_SHORT = {"x", "L"}
+
+# curl options that consume the next argv token as their value. This list is
+# used only to decide which tokens are option values, never to allow an option.
+CURL_VALUE_OPTIONS_LONG = {
+    "--abstract-unix-socket", "--alt-svc", "--aws-sigv4", "--cacert", "--capath", "--cert", "--cert-type",
+    "--ciphers", "--connect-timeout", "--connect-to", "--continue-at", "--cookie", "--cookie-jar",
+    "--create-file-mode", "--crlfile", "--curves", "--data", "--data-ascii", "--data-binary", "--data-raw",
+    "--data-urlencode", "--delegation", "--dns-interface", "--dns-ipv4-addr", "--dns-ipv6-addr", "--dns-servers",
+    "--doh-url", "--dump-header", "--ech", "--egd-file", "--engine", "--etag-compare", "--etag-save",
+    "--expect100-timeout", "--form", "--form-string", "--ftp-account", "--ftp-alternative-to-user",
+    "--ftp-method", "--ftp-port", "--ftp-ssl-ccc-mode", "--header", "--help", "--hostpubmd5", "--hsts",
+    "--interface", "--keepalive-cnt", "--keepalive-time", "--key", "--key-type", "--krb", "--limit-rate",
+    "--local-port", "--login-options", "--mail-auth", "--mail-from", "--mail-rcpt", "--max-filesize",
+    "--max-redirs", "--max-time", "--netrc-file", "--noproxy", "--oauth2-bearer", "--output", "--output-dir",
+    "--pass", "--pinnedpubkey", "--preproxy", "--proto", "--proto-default", "--proto-redir", "--proxy",
+    "--proxy-cacert", "--proxy-capath", "--proxy-cert", "--proxy-cert-type", "--proxy-ciphers", "--proxy-crlfile",
+    "--proxy-header", "--proxy-key", "--proxy-key-type", "--proxy-pass", "--proxy-service-name",
+    "--proxy-ssl-auto-client-cert", "--proxy-tls13-ciphers", "--proxy-tlsauthtype", "--proxy-tlspassword",
+    "--proxy-tlsuser", "--proxy-tlsv1", "--proxy-user", "--proxy1.0", "--publish-port", "--quote",
+    "--random-file", "--range", "--referer", "--request", "--request-target", "--resolve", "--retry",
+    "--retry-delay", "--retry-max-time", "--sasl-authzid", "--service-name", "--socks4", "--socks4a",
+    "--socks5", "--socks5-gssapi-service", "--socks5-hostname", "--speed-limit", "--speed-time", "--stderr",
+    "--telnet-option", "--tftp-blksize", "--time-cond", "--tls-max", "--tls13-ciphers", "--tlsauthtype",
+    "--tlspassword", "--tlsuser", "--trace", "--trace-ascii", "--trace-config", "--unix-socket",
+    "--upload-file", "--user", "--user-agent", "--variable", "--vlan-priority", "--write-out",
+}
+CURL_VALUE_OPTIONS_SHORT = set("AbcCdDeEFHKmoPQRtTuUwxXyYz")
+
+
+def _curl_destinations(args: list[str]) -> tuple[list[str], str | None]:
+    """Strictly parse curl targets (scheme-less URLs included) and return (hosts, error)."""
+    hosts: list[str] = []
+    urls: list[str] = []
+
+    def add_target(raw: str) -> None:
+        # The broker's {secret}/{username} placeholders are substituted after
+        # policy checks; treat them as inert text for URL parsing so a normal
+        # query like ?token={secret} is not mistaken for curl URL globbing.
+        s = raw.strip().replace("{secret}", "X").replace("{username}", "X")
+        if not s:
+            return
+        if any(c in s for c in "{}*"):
+            raise ValueError(f"curl URL 不支持通配符：{raw!r}")
+        if "://" in s:
+            scheme = urllib.parse.urlsplit(s).scheme.lower()
+            if scheme not in ("http", "https"):
+                raise ValueError(f"curl 只允许 http/https 目标：{raw!r}")
+            target = s
+        else:
+            if "[" in s and not s.startswith("["):
+                raise ValueError(f"无法识别 curl 目标：{raw!r}")
+            target = "http://" + s
+        try:
+            u = urllib.parse.urlsplit(target)
+            host = _safe_hostname(u.hostname or "")
+        except ValueError:
+            raise
+        except Exception as e:
+            raise ValueError(f"无法识别 curl 目标：{raw!r}") from e
+        urls.append(target)
+        if host not in hosts:
+            hosts.append(host)
+
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            i += 1
+            while i < len(args):
+                add_target(args[i])
+                i += 1
+            break
+        if a.startswith("--"):
+            name, has_eq, value = a.partition("=")
+            name = name.lower()
+            if name == "--url":
+                if has_eq:
+                    add_target(value)
+                elif i + 1 < len(args):
+                    i += 1
+                    add_target(args[i])
+                else:
+                    raise ValueError("--url 缺少值")
+                i += 1
+                continue
+            if name in CURL_VALUE_OPTIONS_LONG and not has_eq:
+                i += 2
+                continue
+            i += 1
+            continue
+        if a.startswith("-") and len(a) > 1:
+            cluster = a[1:]
+            i += 1
+            for j, ch in enumerate(cluster):
+                if ch in CURL_VALUE_OPTIONS_SHORT:
+                    if j == len(cluster) - 1:
+                        i += 1  # value is the next token
+                    break
+            continue
+        add_target(a)
+        i += 1
+    return hosts, None
+
+
 def _dpapi_entropy(db_path: str) -> bytes:
     """DPAPI 的附加熵：把密文绑定到这个具体 kdbx 路径上。"""
     return ("kp-broker:" + os.path.normcase(os.path.abspath(str(db_path)))).encode("utf-8")
@@ -363,13 +501,51 @@ def url_host(url: str) -> str | None:
         return None
 
 
-def extract_destinations(argv: list[str]) -> list[str]:
-    """从 curl / ssh / mysql / psql / sqlcmd 的参数里提取目标主机（用于 host 策略）。"""
+def _clean_db_host(value: str) -> str:
+    s = (value or "").strip()
+    if s.lower().startswith("tcp:"):
+        s = s[4:]
+    s = s.split(",")[0]
+    if "@" in s:
+        s = s.rsplit("@", 1)[1]
+    return norm_host(s)
+
+
+def _dsn_hosts(value: str) -> list[str]:
+    """Extract hosts from a URI DSN or key=value conninfo string."""
+    out: list[str] = []
+    text = (value or "").strip()
+    if not text:
+        return out
+    if "://" in text:
+        try:
+            u = urllib.parse.urlsplit(text)
+            host = _safe_hostname(u.hostname or "")
+            if host:
+                out.append(host)
+        except (ValueError, Exception):             # noqa: BLE001
+            pass
+    for m in re.finditer(r"(?:^|\s)host\s*=\s*('(?:[^']|'')*'|\"[^\"]*\"|\S+)", text, re.I):
+        raw = m.group(1).strip("'\"")
+        for part in raw.split(","):
+            try:
+                host = _safe_hostname(part.strip())
+            except ValueError:
+                continue
+            if host:
+                out.append(host)
+    return out
+
+
+def extract_destinations_strict(argv: list[str]) -> tuple[list[str], str | None]:
+    """从 curl / ssh / mysql / psql / sqlcmd 的参数里提取目标主机（用于 host 策略）。
+
+    curl 交给严格解析器（含无协议 URL、--url、多 URL）；其他命令返回尽力解析的
+    主机列表。调用方在启用主机策略时对空列表必须 fail-closed（见 /exec）。
+    """
     if not argv:
-        return []
-    prog = os.path.basename(argv[0]).lower()
-    if prog.endswith(".exe"):
-        prog = prog[:-4]
+        return [], None
+    prog = prog_key(argv[0])
     args = argv[1:]
     hosts: list[str] = []
 
@@ -379,11 +555,11 @@ def extract_destinations(argv: list[str]) -> list[str]:
             hosts.append(h)
 
     if prog == "curl":
-        for a in args:
-            if _URL_RE.match(a or ""):
-                h = url_host(a)
-                if h:
-                    add(h)
+        try:
+            hosts, _ = _curl_destinations(args)
+        except ValueError as e:
+            return [], str(e)
+        return hosts, None
     elif prog == "ssh":
         takes_arg = {"-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l",
                      "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-s", "-W", "-w"}
@@ -403,17 +579,30 @@ def extract_destinations(argv: list[str]) -> list[str]:
     elif prog in ("mysql", "psql"):
         for i, a in enumerate(args):
             if a in ("-h", "--host") and i + 1 < len(args):
-                add(args[i + 1])
+                add(_clean_db_host(args[i + 1]))
             elif a.startswith("--host="):
-                add(a.split("=", 1)[1])
+                add(_clean_db_host(a.split("=", 1)[1]))
             elif a.startswith("-h") and len(a) > 2:
-                add(a[2:])
+                add(_clean_db_host(a[2:]))
+        for a in args:
+            for host in _dsn_hosts(a):
+                add(host)
+        if not hosts:
+            add("localhost")
     elif prog == "sqlcmd":
         for i, a in enumerate(args):
             if a == "-S" and i + 1 < len(args):
-                add(args[i + 1])
+                add(_clean_db_host(args[i + 1]))
             elif a.startswith("-S") and len(a) > 2:
-                add(a[2:])
+                add(_clean_db_host(a[2:]))
+        if not hosts:
+            add("localhost")
+    return hosts, None
+
+
+def extract_destinations(argv: list[str]) -> list[str]:
+    """Backward-compatible list wrapper (not used by the HTTP /exec handler)."""
+    hosts, _ = extract_destinations_strict(argv)
     return hosts
 
 
@@ -483,6 +672,7 @@ class Vault:
         self.pw = master_pw               # 主密码，仅内存
         self.ssh_cfg = cfg.get("ssh", {}) or {}
         self.overrides = cfg.get("command_overrides", {}) or {}
+        self._allowed_commands = list((cfg.get("exec") or {}).get("allowed_commands") or [])
         self._lock = threading.RLock()
         self._cache: list[dict] | None = None
         self._cache_ts = 0.0
@@ -615,6 +805,27 @@ class Vault:
             raise KeyError(err.strip() or f"取值失败 rc={rc}")
         return out.rstrip("\r\n")
 
+    def resolve_executable(self, raw_name: str) -> str:
+        """Resolve an allowlisted command key to a trusted executable path.
+
+        The model's argv[0] is only a KEY. Trusted inputs decide the path:
+        config command_overrides (for an allowlisted command name), an absolute
+        path explicitly listed in exec.allowed_commands, or PATH lookup.
+        """
+        prog = prog_key(raw_name)
+        override = self.overrides.get(prog)
+        if isinstance(override, str) and override.strip():
+            return override.strip()
+        for item in self._allowed_commands:
+            if isinstance(item, str) and any(sep in item for sep in ("/", "\\")):
+                if prog_key(item) == prog:
+                    return item
+        import shutil
+        found = shutil.which(prog)
+        if not found and os.name == "nt":
+            found = shutil.which(prog + ".exe")
+        return found or prog
+
     def find_item(self, entry: str, ttl: int = 300) -> dict | None:
         """从（已缓存的）条目列表里找一条：先按完整路径，再按标题。"""
         items = self.listing(ttl=ttl)
@@ -651,7 +862,8 @@ class Vault:
         sensitive_values 除了密码本体，还有「含密码的完整参数」的 base64
         （例如 curl -u user:pass 的 Basic 头），供输出脱敏一并替换。"""
         secret = self.secret(entry)
-        real_argv = [a.replace("{secret}", secret) for a in argv]
+        exe = self.resolve_executable(argv[0])
+        real_argv = [exe] + [a.replace("{secret}", secret) for a in argv[1:]]
         sensitive = [secret]
         for a in real_argv:
             if a != secret and secret in a:
@@ -659,12 +871,6 @@ class Vault:
                     sensitive.append(base64.b64encode(a.encode("utf-8")).decode("ascii"))
                 except Exception:
                     pass
-        prog = os.path.basename(real_argv[0]).lower()
-        if prog.endswith(".exe"):
-            prog = prog[:-4]
-        if prog in self.overrides:
-            # 强制用指定实现（例如必须用 Windows 自带 ssh 才能走 agent）
-            real_argv[0] = self.overrides[prog]
         stdin_data = (secret + "\n").encode("utf-8") if use_stdin else None
         try:
             p = subprocess.run(
@@ -856,16 +1062,23 @@ class Vault:
 
 def validate_argv(cfg: dict, argv: list[str]) -> str | None:
     ex = cfg["exec"]
-    allowed = {c.lower() for c in ex["allowed_commands"]}
+    allowed = {prog_key(c) for c in ex["allowed_commands"] if isinstance(c, str) and c.strip()}
     if not argv:
         return "argv 不能为空"
-    prog = os.path.basename(argv[0]).lower()
-    if prog.endswith(".exe"):
-        prog = prog[:-4]
+    raw_name = str(argv[0]).strip()
+    if not raw_name or raw_name.startswith("-"):
+        return "argv[0] 必须是命令名"
+    # The model may choose WHICH allowlisted command to run, never WHERE the
+    # executable lives. No paths, drive letters, separators or NULs.
+    if any(ch in raw_name for ch in ("/", "\\", ":", "\x00")):
+        return "argv[0] 只能是命令名（如 curl），不允许带路径/盘符"
+    prog = prog_key(raw_name)
     if prog not in allowed:
         return f"命令 {prog!r} 不在白名单 {sorted(allowed)} 内（解释器一律禁止）"
     denied_flags = set(ex.get("denied_flags", []))
-    denied_subs = [s.lower() for s in ex.get("denied_substrings", [])]
+    denied_subs = [str(s).lower() for s in ex.get("denied_substrings", [])]
+    if prog == "ssh":
+        denied_subs.append("proxyjump")
     # 组合短参数（curl -sv / -sK）会绕过精确匹配，必须逐字符检查
     denied_short = {
         f[1] for f in denied_flags
@@ -874,6 +1087,16 @@ def validate_argv(cfg: dict, argv: list[str]) -> str | None:
     for a in argv[1:]:
         if "\x00" in a:
             return "参数含 NUL"
+        if prog == "curl" and a.startswith("--"):
+            head = a.split("=", 1)[0].lower()
+            if head in CURL_DENIED_LONG or head.startswith("--proxy"):
+                return f"curl 选项 {head!r} 被禁止（会改变目标主机或跟随重定向）"
+        if prog == "curl" and a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            hit_curl = sorted(set(a[1:]) & CURL_DENIED_SHORT)
+            if hit_curl:
+                return f"curl 参数 {a!r} 含被禁止的短选项 {hit_curl}（代理/跟随重定向）"
+        if prog == "ssh" and (a in ("-J", "--jump") or a.startswith("-J") or a.startswith("--jump")):
+            return "ssh 的跳板选项 -J/--jump 被禁止"
         if a in denied_flags:
             return f"参数 {a!r} 被禁止（会回显凭据）"
         if a.startswith("-") and "=" in a:
@@ -907,6 +1130,7 @@ class Broker:
         self.pending: dict[str, dict] = {}  # 等待 DSH 审批卡回答的请求
         self.approval_history: list[dict] = []   # 最近已决审批（内存，最多 100 条）
         self.pending_lock = threading.Lock()
+        self.authority_lock = threading.RLock()  # grants + vault status transitions
         self.last_activity = time.monotonic()
         self.unlock_failures = 0
         self.lockout_until = 0.0
@@ -927,12 +1151,13 @@ class Broker:
 
     def lock_now(self, reason: str, **extra) -> bool:
         """Lock the vault and drop derived authority (grants, pending approvals)."""
-        if self.vault.is_locked():
-            return False
-        if not self.vault.lock():
-            return False
-        self.grants.clear()
-        self.deny_all_approvals()
+        with self.authority_lock:
+            if self.vault.is_locked():
+                return False
+            if not self.vault.lock():
+                return False
+            self.grants.clear()
+            self.deny_all_approvals()
         audit({"action": "auto-lock", "reason": reason, **extra})
         return True
 
@@ -968,6 +1193,14 @@ class Broker:
         若 database 或 keepassxc_cli 变了则重建 Vault 并锁定（需用新库主密码解锁）。"""
         path = Path(self.cfg.get("_config_path") or (HERE / "config.json"))
         new = load_config(path)
+        # A --database CLI override (used by per-plugin config.database) is an
+        # immutable runtime override: policy hot-reload must not silently switch
+        # back to the database path stored in config.json, lock the vault or
+        # delete its DPAPI blob.
+        db_override = self.cfg.get("_database_override")
+        if db_override:
+            new["database"] = db_override
+            new["_database_override"] = db_override
         new["_config_path"] = str(path)
         new["host"] = self.host
         new["port"] = self.port
@@ -982,9 +1215,10 @@ class Broker:
                 raise ValueError(f"keepassxc-cli 不存在：{new['keepassxc_cli']}")
         old_vault = self.vault
         if not same:
-            self.deny_all_approvals()
-            self.grants.clear()
-            self.vault = Vault(new, list(old_vault.unlock), None)   # 新库默认锁定
+            with self.authority_lock:
+                self.deny_all_approvals()
+                self.grants.clear()
+                self.vault = Vault(new, list(old_vault.unlock), None)   # 新库默认锁定
             try:
                 if MASTER_FILE.exists():
                     MASTER_FILE.unlink()        # 旧库的 DPAPI 绑定已失效，清掉
@@ -1043,14 +1277,16 @@ class Broker:
             return list(reversed(self.approval_history[-max(1, int(limit)):]))
 
     def list_grants(self) -> list[dict]:
-        return [{"entry": e, "host": h, "action": a} for (e, h, a) in sorted(self.grants)]
+        with self.authority_lock:
+            return [{"entry": e, "host": h, "action": a} for (e, h, a) in sorted(self.grants)]
 
     def revoke_grants(self, entry: str, host: str, action: str | None = None) -> int:
         target_host = norm_host(host)
-        removed = [g for g in list(self.grants)
-                   if g[0] == entry and g[1] == target_host and (not action or g[2] == action)]
-        for g in removed:
-            self.grants.discard(g)
+        with self.authority_lock:
+            removed = [g for g in list(self.grants)
+                       if g[0] == entry and g[1] == target_host and (not action or g[2] == action)]
+            for g in removed:
+                self.grants.discard(g)
         if removed:
             audit({"action": "grants-revoke", "entry": entry, "host": target_host,
                    "op": action or "", "count": len(removed)})
@@ -1251,7 +1487,10 @@ class Broker:
                 if last_unlock is None or ts > last_unlock:
                     last_unlock = ts
             entry = rec.get("entry")
-            if isinstance(entry, str) and entry and not rec.get("blocked") and not rec.get("error"):
+            # Only real credential uses count toward "last used / use count".
+            # Approvals, revokes, panel auto-TOTP and policy/audit actions do not.
+            if (action in ("http", "exec", "ssh-load") and isinstance(entry, str) and entry
+                    and not rec.get("blocked") and not rec.get("error")):
                 cur = entries.setdefault(entry, {"count": 0, "last_used": "", "last_action": ""})
                 cur["count"] += 1
                 if isinstance(ts, str) and ts >= cur["last_used"]:
@@ -1300,8 +1539,9 @@ class Broker:
         if not h:
             return True, None
         grant_key = (entry, h, action)
-        if h in self.allowed_hosts(entry) or grant_key in self.grants:
-            return True, None
+        with self.authority_lock:
+            if h in self.allowed_hosts(entry) or grant_key in self.grants:
+                return True, None
         if pol.get("approve_unknown_hosts"):
             timeout = int(pol.get("approval_timeout_sec", 45) or 45)
             try:
@@ -1312,8 +1552,15 @@ class Broker:
             except Exception:
                 choice = "deny"
             if choice in ("once", "until_lock"):
-                if choice == "until_lock":
-                    self.grants.add(grant_key)
+                with self.authority_lock:
+                    # A concurrent /lock or idle lock must win: never retain or
+                    # exercise an approval after the vault became locked.
+                    if self.vault.is_locked():
+                        audit({"action": "approve", "entry": entry, "host": h, "op": action,
+                               "choice": "deny", "reason": "vault-locked-during-approval"})
+                        return False, "凭证库在审批期间已锁定，本次请求被拒绝"
+                    if choice == "until_lock":
+                        self.grants.add(grant_key)
                 audit({"action": "approve", "entry": entry, "host": h, "op": action, "choice": choice})
                 return True, None
             audit({"action": "approve", "entry": entry, "host": h, "op": action, "choice": "deny"})
@@ -1392,7 +1639,9 @@ class Handler(BaseHTTPRequestHandler):
         b = self.broker
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query)
-        want_notes = qs.get("notes", ["0"])[0] in ("1", "true", "yes")
+        # Notes may contain passwords/keys. The HTTP API only ever exposes
+        # metadata; the legacy ?notes=1 query parameter is intentionally ignored.
+        want_notes = False
         if u.path not in ("/health", "/audit", "/approvals", "/policy") and not self._need_unlocked():
             return
 
@@ -1659,9 +1908,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if u.path == "/lock":
-            changed = b.vault.lock()
-            b.grants.clear()
-            b.deny_all_approvals()
+            with b.authority_lock:
+                changed = b.vault.lock()
+                b.grants.clear()
+                b.deny_all_approvals()
             audit({"action": "lock", "changed": changed})
             self._send(200, {"ok": True, "locked": b.vault.is_locked(),
                              "note": "" if changed else "密钥文件库（--no-password）没有可锁的秘密"})
@@ -1703,8 +1953,21 @@ class Handler(BaseHTTPRequestHandler):
                        "blocked": problem})
                 self._send(403, {"error": problem})
                 return
-            # 目标主机策略：curl/ssh/mysql/psql/sqlcmd 的参数 → host
-            for dest in extract_destinations(argv):
+            # 目标主机策略：严格解析目标；解析失败或政策开启时找不到目标 → 拒绝。
+            destinations, dest_error = extract_destinations_strict(argv)
+            if dest_error:
+                audit({"action": "exec", "entry": entry, "argv": argv, "blocked": dest_error})
+                self._send(403, {"error": dest_error})
+                return
+            pol = b.cfg.get("policy") or {}
+            enforcing = bool(pol.get("approve_unknown_hosts")) or pol.get("host_enforcement") == "enforce"
+            prog = prog_key(argv[0])
+            if not destinations and (enforcing or prog == "curl"):
+                why = f"无法从 {prog} 的参数确定目标主机，按 fail-closed 拒绝"
+                audit({"action": "exec", "entry": entry, "argv": argv, "blocked": why})
+                self._send(403, {"error": why})
+                return
+            for dest in destinations:
                 allowed, why = b.authorize_host(entry, dest, "exec", " ".join(argv)[:400])
                 if not allowed:
                     audit({"action": "exec", "entry": entry, "argv": argv, "blocked": why})
@@ -1813,7 +2076,27 @@ class Handler(BaseHTTPRequestHandler):
                 def redirect_request(self, req, fp, code, msg, hdrs, newurl):
                     return None
 
-            opener = urllib.request.build_opener() if follow else urllib.request.build_opener(_NoRedirect())
+            class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+                """Follow redirects only on the already-authorised host.
+
+                A redirected request is a new request. Never silently send the
+                credential-bearing headers/body to another host or downgrade HTTPS.
+                """
+
+                def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                    old = urllib.parse.urlsplit(req.full_url)
+                    new = urllib.parse.urlsplit(newurl)
+                    old_host = norm_host(old.hostname)
+                    new_host = norm_host(new.hostname)
+                    if new.scheme.lower() not in ("http", "https"):
+                        raise urllib.error.URLError("重定向到非 http/https 目标被拒绝")
+                    if not new_host or new_host != old_host:
+                        raise urllib.error.URLError(f"跨主机重定向被拒绝（{new_host or '未知主机'}）")
+                    if old.scheme.lower() == "https" and new.scheme.lower() == "http":
+                        raise urllib.error.URLError("HTTPS 到 HTTP 的降级重定向被拒绝")
+                    return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+            opener = urllib.request.build_opener(_SameHostRedirect() if follow else _NoRedirect())
             req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
             try:
                 try:
@@ -2113,6 +2396,7 @@ def main() -> int:
     cfg = load_config(Path(args.config))
     if args.database:
         cfg["database"] = args.database
+        cfg["_database_override"] = args.database
     if args.port:
         cfg["port"] = args.port
     cfg["_config_path"] = str(Path(args.config).resolve())

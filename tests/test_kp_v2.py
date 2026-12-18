@@ -22,6 +22,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -77,6 +78,14 @@ class EchoHandler(BaseHTTPRequestHandler):
     def _go(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else b""
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/redir":
+            target = urllib.parse.parse_qs(parsed.query).get("to", ["/api"])[0]
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         obj = {
             "path": self.path,
             "authorization": self.headers.get("Authorization", ""),
@@ -132,7 +141,7 @@ class KpV2Tests(unittest.TestCase):
             "index_file": str(cls.tmp / "index.md"),
             "write": {"enabled": True},
             "exec": {
-                "allowed_commands": ["curl"],
+                "allowed_commands": ["curl", "mysql", "psql", "ssh"],
                 "denied_flags": ["-v", "--trace", "--trace-ascii", "-K", "--config", "--libcurl", "-E", "--dump-header"],
                 "denied_substrings": ["ProxyCommand"],
                 "timeout_sec": 20,
@@ -249,6 +258,10 @@ class KpV2Tests(unittest.TestCase):
             self.assertIn("use_count", it)
         demo = next(it for it in j["items"] if it["title"] == "demo")
         self.assertIn("127.0.0.1", demo["allowed_hosts"])
+        # The legacy ?notes=1 query is ignored: notes are never API metadata.
+        st, j = self.call("/list?notes=1")
+        self.assertEqual(st, 200)
+        self.assertNotIn("notes", json.dumps(j, ensure_ascii=False))
         st, j = self.call("/search?q=demo")
         self.assertEqual([it["title"] for it in j["items"]], ["demo"])
 
@@ -280,6 +293,53 @@ class KpV2Tests(unittest.TestCase):
         st, j = self.call("/exec", {"entry": "demo", "argv": ["python", "-c", "print({secret})"]})
         self.assertEqual(st, 403)
 
+        # argv[0] is a command KEY, not a path: executable paths are rejected.
+        for bad_arg0 in ("C:/Windows/System32/curl.exe", "/tmp/curl", "..\\curl.exe", "c:curl"):
+            st, j = self.call("/exec", {"entry": "demo", "argv": [bad_arg0, f"http://127.0.0.1:{self.echo_port}/x"]})
+            self.assertEqual(st, 403, (bad_arg0, j))
+            self.assertIn("argv[0]", j["error"])
+
+        # Scheme-less curl URLs must still be checked against the host policy.
+        st, j = self.call("/exec", {"entry": "demo", "argv": [
+            "curl", "-s", "-H", "Authorization: Bearer {secret}", f"localhost:{self.echo_port}/evil"]})
+        self.assertEqual(st, 403, j)
+        self.assertIn("不允许访问主机", j["error"])
+
+        # Scheme-less URLs still work when the host is allowed.
+        st, j = self.call("/exec", {"entry": "demo", "argv": [
+            "curl", "-s", "--max-time", "10", f"127.0.0.1:{self.echo_port}/echo?x={{secret}}"]})
+        self.assertEqual(st, 200, j)
+        self.assertNotIn(DEMO_PW, j["stdout"])
+        self.assertIn("«REDACTED»", j["stdout"])
+
+        # Proxy/redirect/destination-rewrite options are denied by baseline
+        # (independent of config.exec.denied_flags).
+        for argv in (
+            ["curl", "-s", "--proxy", "http://localhost:8080", "http://127.0.0.1/x"],
+            ["curl", "-s", "-x", "localhost:8080", "http://127.0.0.1/x"],
+            ["curl", "-sL", "http://127.0.0.1/x"],
+            ["curl", "-s", "--location-trusted", "http://127.0.0.1/x"],
+            ["curl", "-s", "--connect-to", "127.0.0.1:1:localhost:2", "http://127.0.0.1/x"],
+            ["curl", "-s", "--resolve", "127.0.0.1:80:1.2.3.4", "http://127.0.0.1/x"],
+        ):
+            st, j = self.call("/exec", {"entry": "demo", "argv": argv})
+            self.assertEqual(st, 403, (argv, j))
+
+        # curl with no determinable target is refused (fail closed).
+        st, j = self.call("/exec", {"entry": "demo", "argv": ["curl", "--version"]})
+        self.assertEqual(st, 403, j)
+
+        # DB clients: defaults/DSN hosts are checked too (enforce blocks localhost).
+        st, j = self.call("/exec", {"entry": "demo", "argv": ["mysql", "-u", "root", "-e", "select 1"]})
+        self.assertEqual(st, 403, j)
+        self.assertIn("不允许访问主机", j["error"])
+        st, j = self.call("/exec", {"entry": "demo", "argv": ["psql", "postgresql://u:p@localhost/db", "-c", "select 1"]})
+        self.assertEqual(st, 403, j)
+        self.assertIn("不允许访问主机", j["error"])
+        # ssh jump options are denied even though ssh is on the allowlist.
+        st, j = self.call("/exec", {"entry": "demo", "argv": ["ssh", "-J", "jump.example", "127.0.0.1"]})
+        self.assertEqual(st, 403, j)
+
     def test_04_http_capability(self):
         base = f"http://127.0.0.1:{self.echo_port}"
         st, j = self.call("/http", {"entry": "demo", "url": base + "/api", "method": "GET", "auth": "bearer"})
@@ -308,6 +368,26 @@ class KpV2Tests(unittest.TestCase):
 
         st, j = self.call("/http", {"entry": "demo", "url": "ftp://example.com/x"})
         self.assertEqual(st, 400)
+
+        # Redirects stay on the authorised host. Same-host relative redirect
+        # works with secret headers redacted; cross-host redirect is refused.
+        base_no_slash = f"http://127.0.0.1:{self.echo_port}"
+        st, j = self.call("/http", {"entry": "demo", "url": base_no_slash + "/redir?to=/api",
+                                    "auth": "bearer", "follow_redirects": True})
+        self.assertEqual(st, 200, j)
+        inner = json.loads(j["body"])
+        self.assertEqual(inner["path"], "/api")
+        self.assertEqual(inner["authorization"], "Bearer «REDACTED»")
+        self.assertNotIn(DEMO_PW, j["body"])
+        st, j = self.call("/http", {"entry": "demo", "url": base_no_slash + "/redir?to=" + urllib.parse.quote(
+                                        f"http://localhost:{self.echo_port}/api"),
+                                    "auth": "bearer", "follow_redirects": True})
+        self.assertEqual(st, 502, j)
+        self.assertIn("跨主机重定向被拒绝", j["error"])
+        # Default still does not follow redirects at all.
+        st, j = self.call("/http", {"entry": "demo", "url": base_no_slash + "/redir?to=/api", "auth": "bearer"})
+        self.assertEqual(st, 200, j)
+        self.assertEqual(j["status"], 302)
 
     def test_05_totp_missing_is_clean_error(self):
         st, j = self.call("/totp?entry=demo")
@@ -624,6 +704,96 @@ class KpV2Tests(unittest.TestCase):
             self.assertTrue(vault2.is_locked())
         finally:
             mod.windows_desktop_locked = original
+
+    def test_08f_security_hardening_unit(self):
+        mod = self._load_module()
+
+        # --database override survives policy save/reload; vault stays unlocked.
+        alt_cfg = self.tmp / "override-config.json"
+        data = copy.deepcopy(self.cfg)
+        data["database"] = str(self.tmp / "wrong-db-in-config.kdbx")  # deliberately missing
+        alt_cfg.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        cfg = copy.deepcopy(data)
+        cfg["_config_path"] = str(alt_cfg)
+        cfg["database"] = str(self.db)
+        cfg["_database_override"] = str(self.db)
+        vault = mod.Vault(cfg, [], MASTER)
+        b = mod.Broker(cfg, vault, "tok")
+        res = b.update_settings({"idle_lock_minutes": 31})
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["vaultChanged"])
+        self.assertFalse(vault.is_locked())
+        self.assertEqual(b.vault.db, str(self.db))
+        self.assertEqual(b.cfg["database"], str(self.db))
+        self.assertEqual(b.cfg["_database_override"], str(self.db))
+        b.update_settings({"idle_lock_minutes": 30})
+        self.assertFalse(b.vault.is_locked())
+        self.assertEqual(b.vault.db, str(self.db))
+
+        # command names only; destinations are parsed strictly.
+        self.assertIsNone(mod.validate_argv(self.cfg, ["curl", "http://127.0.0.1/"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["/tmp/curl", "http://127.0.0.1/"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["curl", "-sL", "http://127.0.0.1/"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["curl", "--proxy=http://x", "http://127.0.0.1/"]))
+        self.assertIsNotNone(mod.validate_argv(self.cfg, ["ssh", "-J", "jump.example", "host"]))
+
+        hosts, err = mod.extract_destinations_strict(
+            ["curl", "-s", "-H", "X: http://not-a-target.example/", "example.com:8443/x"])
+        self.assertIsNone(err)
+        self.assertEqual(hosts, ["example.com"])
+        hosts, err = mod.extract_destinations_strict(["curl", "-s", "--url", "HTTPS://API.Example.com/x"])
+        self.assertIsNone(err)
+        self.assertEqual(hosts, ["api.example.com"])
+        hosts, err = mod.extract_destinations_strict(
+            ["curl", "--data", "http://evil.example/x", "http://allowed.example/a", "scheme-less.example/b"])
+        self.assertIsNone(err)
+        self.assertEqual(hosts, ["allowed.example", "scheme-less.example"])
+        _, err = mod.extract_destinations_strict(["curl", "https://*.example.com/x"])
+        self.assertIsNotNone(err)
+        self.assertEqual(mod.extract_destinations_strict(["mysql", "-u", "root"])[0], ["localhost"])
+        self.assertEqual(mod.extract_destinations_strict(["psql", "postgresql://u:p@db.example/x"])[0], ["db.example"])
+        self.assertEqual(mod.extract_destinations_strict(["psql", "-d", "host=db2.example dbname=x"])[0], ["db2.example"])
+        self.assertEqual(mod.extract_destinations_strict(["sqlcmd", "-S", "tcp:db3.example,1433"])[0], ["db3.example"])
+        self.assertEqual(mod.extract_destinations_strict(["ssh", "alice@ssh.example"])[0], ["ssh.example"])
+
+        # usage_index only counts real credential uses.
+        audit_file = self.tmp / "usage-audit.log"
+        lines = [
+            {"action": "approve", "entry": "demo", "choice": "deny", "ts": "2026-01-01T00:00:00+0800"},
+            {"action": "http", "entry": "demo", "status": 200, "ts": "2026-01-01T00:00:01+0800"},
+            {"action": "exec", "entry": "demo", "rc": 0, "ts": "2026-01-01T00:00:02+0800"},
+            {"action": "totp", "entry": "demo", "ts": "2026-01-01T00:00:03+0800"},
+            {"action": "grants-revoke", "entry": "demo", "ts": "2026-01-01T00:00:04+0800"},
+            {"action": "exec", "entry": "demo", "blocked": "x", "ts": "2026-01-01T00:00:05+0800"},
+            {"action": "unlock", "ok": True, "ts": "2026-01-01T00:00:06+0800"},
+        ]
+        audit_file.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+        old_audit = mod.AUDIT_FILE
+        mod.AUDIT_FILE = audit_file
+        try:
+            idx = b.usage_index()
+        finally:
+            mod.AUDIT_FILE = old_audit
+        self.assertEqual(idx["entries"]["demo"]["count"], 2)
+        self.assertEqual(idx["entries"]["demo"]["last_used"], "2026-01-01T00:00:02+0800")
+        self.assertEqual(idx["last_unlock"], "2026-01-01T00:00:06+0800")
+
+        # If the vault becomes locked while an approval resolves as until_lock,
+        # the request is denied and no grant survives into the next unlock.
+        cfg2 = copy.deepcopy(self.cfg)
+        cfg2["policy"].update({"approve_unknown_hosts": True, "host_enforcement": "enforce",
+                               "approval_mode": "tk", "approval_timeout_sec": 2})
+        vault2 = mod.Vault(cfg2, [], MASTER)
+
+        def approver_locks(**_kw):
+            vault2.lock()
+            return "until_lock"
+
+        b2 = mod.Broker(cfg2, vault2, "tok", approver=approver_locks)
+        ok, why = b2.authorize_host("demo", "race.example", "http", "GET")
+        self.assertFalse(ok)
+        self.assertIn("锁定", why)
+        self.assertEqual(b2.list_grants(), [])
 
     def test_09_lock_unlock_dpapi_autostart_and_lockout(self):
         # 锁定后：AI 的读写端点 423，health 显示 locked
