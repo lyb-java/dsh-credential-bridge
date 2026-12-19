@@ -32,6 +32,8 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const alive = useRef(true);
+  const seqRef = useRef(0);
+  const quietInflight = useRef(false);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -40,9 +42,15 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
   }, []);
 
   const load = useCallback(async (quiet: boolean) => {
+    if (quiet && quietInflight.current) return;
+    if (quiet) quietInflight.current = true;
+    const seq = ++seqRef.current;
     if (!quiet) setLoading(true);
     const r = await api("approvals");
     if (!alive.current) return;
+    // Drop late responses: only the newest request may update state.
+    if (seq !== seqRef.current) return;
+    quietInflight.current = false;
     setLoading(false);
     if (r.ok) {
       setPending(Array.isArray(r.items) ? (r.items as PendingApproval[]) : []);
@@ -58,16 +66,31 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
   useEffect(() => {
     if (!online) return;
     void load(false);
-    const tick = () => {
-      if (document.visibilityState === "visible") void load(true);
+    let id: number | null = null;
+    const startPolling = () => {
+      if (id !== null) return;
+      id = window.setInterval(() => {
+        if (document.visibilityState === "visible") void load(true);
+      }, 2000);
     };
-    const id = window.setInterval(tick, 2000);
+    const stopPolling = () => {
+      if (id === null) return;
+      window.clearInterval(id);
+      id = null;
+    };
+    startPolling();
     const onVis = () => {
-      if (document.visibilityState === "visible") void load(true);
+      if (document.visibilityState === "visible") {
+        void load(true);
+        startPolling();
+      } else {
+        // No timer ticks while the page is hidden; refresh once on return.
+        stopPolling();
+      }
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      window.clearInterval(id);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [online, load]);
@@ -76,7 +99,7 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
     setBusy(`decide:${id}:${choice}`);
     const r = await api("approval-decide", { id, choice });
     if (!r.ok) onToast("error", r.error || t.defaultErr);
-    await load(true);
+    await load(false);
     setBusy("");
   };
 
@@ -86,7 +109,7 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
     const r = await api("grants-revoke", { entry: g.entry, host: g.host, action: g.action });
     if (!r.ok) onToast("error", r.error || t.defaultErr);
     else onToast("ok", t.grantRevoked);
-    await load(true);
+    await load(false);
     setBusy("");
   };
 

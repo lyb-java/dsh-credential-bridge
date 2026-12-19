@@ -56,4 +56,4 @@ jobs:
           Write-Host "Using $found"
           "KP_KEEPASSXC_CLI=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run broker regression suite
-        run: node --test tests/broker.test.mjs
+        run: node --test tests/broker-unit.test.mjs tests/broker.test.mjs

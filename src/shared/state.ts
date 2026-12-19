@@ -62,6 +62,18 @@ export function configPathValue(raw: any, key: string, configPath: string): stri
   return absolute ? expanded : path.resolve(configRoot(raw, configPath), expanded);
 }
 
+/**
+ * Whether a config value denotes a filesystem path rather than a bare command
+ * name. `keepassxc_cli: "keepassxc-cli"` must stay a PATH lookup; resolving it
+ * against the config directory would point at a file that never exists.
+ */
+export function isPathLike(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const s = value.trim();
+  if (!s) return false;
+  return /[\\/]/.test(s) || /^~/.test(s) || /^[%$]/.test(s) || /^[A-Za-z]:/.test(s);
+}
+
 export function defaultBrokerConfig(): Record<string, any> {
   return {
     host: "127.0.0.1",
@@ -242,7 +254,7 @@ export function migrateLegacyConfigFile(legacyFile: string, targetFile: string):
     if (resolved) raw[key] = resolved;
   }
   const cli = raw.keepassxc_cli;
-  if (typeof cli === "string" && /[/\\]|^~|^%|^\$|^[A-Za-z]:/.test(cli.trim())) {
+  if (typeof cli === "string" && isPathLike(cli)) {
     const resolved = configPathValue(raw, "keepassxc_cli", legacyFile);
     if (resolved) raw.keepassxc_cli = resolved;
   }

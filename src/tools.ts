@@ -6,6 +6,14 @@ const TEXT_OUTPUT = {
   render: (_args: unknown, value: unknown) => [{ type: "text", text: String(value ?? "") }],
 };
 
+interface ToolExecContext {
+  signal?: AbortSignal;
+}
+
+function isCancelledError(r: BrokerCall): boolean {
+  return r.aborted === true || r.error === "请求已取消";
+}
+
 function clip(text: unknown, max: number): string {
   const s = String(text ?? "");
   if (s.length <= max) return s;
@@ -14,6 +22,7 @@ function clip(text: unknown, max: number): string {
 
 /** Turn a failed broker call into a short, actionable message for the model. */
 export function brokerErrorText(r: BrokerCall, extra = ""): string {
+  if (isCancelledError(r)) return "请求已取消（凭证桥操作未完成）。";
   if (r.offline) {
     return "凭证桥 broker 未运行：请让用户在 DSH 侧栏「凭证桥」面板点「启动 broker」。";
   }
@@ -35,8 +44,10 @@ export function registerTools(ctx: any, client: BrokerClient): void {
     description:
       "查看本机凭证桥（kp-broker）状态：是否已锁定、条目数、是否已用 DPAPI 记住主密码，以及主机策略摘要。不会返回任何密码。若 locked=true，让用户在 DSH 侧栏「凭证桥」面板解锁，不要自行读取 KeePass 库。",
     parameters: {},
-    async execute() {
-      const st = await client.status();
+    async execute(_args: unknown, exec?: ToolExecContext) {
+      const signal = exec?.signal;
+      const st = await client.status(signal);
+      if (signal?.aborted || st.aborted) return "请求已取消（凭证桥状态查询被调用方中止）。";
       if (!st.online) {
         return `凭证桥未运行或不可达：${st.error || "未知原因"}\n用户可在 DSH 侧栏「凭证桥」面板点「启动 broker」。`;
       }
@@ -58,12 +69,13 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       query: { type: "string", description: "可选关键词，匹配条目名/标题/用户名/URL；留空列出全部" },
       limit: { type: "number", description: "最多返回条数，默认 50，最大 200" },
     },
-    async execute(args: { query?: string; limit?: number }) {
+    async execute(args: { query?: string; limit?: number }, exec?: ToolExecContext) {
       const q = String(args.query || "").trim();
       const limit = Math.max(1, Math.min(200, Math.floor(Number(args.limit) || 50)));
+      const signal = exec?.signal;
       const r = q
-        ? await client.call("GET", "/search?q=" + encodeURIComponent(q))
-        : await client.call("GET", "/list");
+        ? await client.call("GET", "/search?q=" + encodeURIComponent(q), undefined, 30_000, signal)
+        : await client.call("GET", "/list", undefined, 30_000, signal);
       if (r.status !== 200) return brokerErrorText(r);
       const items: any[] = Array.isArray(r.json?.items) ? r.json.items : [];
       const shown = items.slice(0, limit);
@@ -88,7 +100,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       timeout_sec: { type: "number", description: "可选超时秒数（1-300，默认 60）" },
       follow_redirects: { type: "boolean", description: "是否跟随重定向，默认 false；只允许同主机（不跨 host、不降级 HTTPS）" },
     },
-    async execute(args: any) {
+    async execute(args: any, exec?: ToolExecContext) {
       const entry = String(args.entry || "").trim();
       const url = String(args.url || "").trim();
       if (!entry || !url) return "entry 与 url 必填。";
@@ -114,7 +126,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       if (args.follow_redirects === true) payload.follow_redirects = true;
       const secs = Math.max(1, Math.min(300, Number(args.timeout_sec) || 60));
       payload.timeout_sec = secs;
-      const r = await client.call("POST", "/http", payload, secs * 1000 + 15_000);
+      const r = await client.call("POST", "/http", payload, secs * 1000 + 15_000, exec?.signal);
       if (r.status !== 200) return brokerErrorText(r, "（403=主机策略或审批被拒；404=条目不存在或无密码字段）");
       const j = r.json || {};
       const head = Array.isArray(j.headers)
@@ -134,7 +146,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       argv: { type: "array", required: true, items: { type: "string" }, description: "完整命令参数数组，argv[0] 只能是白名单命令名（不能是路径），如 [\"curl\",\"-s\",\"-u\",\"user:{secret}\",\"https://…\"]" },
       stdin_secret: { type: "boolean", description: "true 时把密码作为 stdin 第一行（如 mysql -u root），而不是替换 {secret}" },
     },
-    async execute(args: any) {
+    async execute(args: any, exec?: ToolExecContext) {
       const entry = String(args.entry || "").trim();
       const argv = Array.isArray(args.argv) ? args.argv.map((x: unknown) => String(x)) : [];
       if (!entry || argv.length === 0) return "entry 与 argv 必填。";
@@ -143,6 +155,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
         "/exec",
         { entry, argv, stdin_secret: args.stdin_secret === true },
         75_000,
+        exec?.signal,
       );
       if (r.status !== 200) return brokerErrorText(r, "（403=命令不在白名单/参数被禁/主机不允许；404=条目不存在）");
       const j = r.json || {};
@@ -156,10 +169,10 @@ export function registerTools(ctx: any, client: BrokerClient): void {
     parameters: {
       entry: { type: "string", required: true, description: "凭据条目名（cred_list 返回的 path）" },
     },
-    async execute(args: { entry?: string }) {
+    async execute(args: { entry?: string }, exec?: ToolExecContext) {
       const entry = String(args.entry || "").trim();
       if (!entry) return "entry 必填。";
-      const r = await client.call("GET", "/totp?entry=" + encodeURIComponent(entry), undefined, 30_000);
+      const r = await client.call("GET", "/totp?entry=" + encodeURIComponent(entry), undefined, 30_000, exec?.signal);
       if (r.status !== 200) return brokerErrorText(r, "（404=该条目不存在或没设置 TOTP）");
       const j = r.json || {};
       return `一次性验证码：${j.code}（剩余 ${j.remaining ?? "?"} 秒，周期 ${j.period ?? 30} 秒）`;
@@ -173,15 +186,15 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       action: { type: "string", description: "tail（默认）| verify" },
       limit: { type: "number", description: "tail 的条数，默认 30，最大 200" },
     },
-    async execute(args: { action?: string; limit?: number }) {
+    async execute(args: { action?: string; limit?: number }, exec?: ToolExecContext) {
       const action = String(args.action || "tail").toLowerCase();
       if (action === "verify") {
-        const r = await client.call("POST", "/audit/verify", {}, 30_000);
+        const r = await client.call("POST", "/audit/verify", {}, 30_000, exec?.signal);
         if (r.status !== 200) return brokerErrorText(r);
         return JSON.stringify(r.json);
       }
       const n = Math.max(1, Math.min(200, Math.floor(Number(args.limit) || 30)));
-      const r = await client.call("GET", "/audit?tail=" + n, undefined, 15_000);
+      const r = await client.call("GET", "/audit?tail=" + n, undefined, 15_000, exec?.signal);
       if (r.status !== 200) return brokerErrorText(r);
       const items: any[] = Array.isArray(r.json?.items) ? r.json.items : [];
       return items.map((it) => JSON.stringify(it)).join("\n") || "（审计为空）";

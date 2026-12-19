@@ -17,7 +17,7 @@
 把密码文件直接给 agent，等于把所有密码给它。换成本地 broker 后，问题从“模型能不能读库”变成“模型能在策略内、留审计地**用**这个库做什么”。
 
 - **密码只给用、不给看**：`cred_http` 由 broker 自己把密码放进认证头；`cred_exec` 把 `{secret}` 注入子进程 argv 或 stdin；broker 对返回内容里的密码（原文、URL 编码、hex、base64、JSON 转义、Basic 头）脱敏。没有任何工具会返回密码。
-- **解锁只能人来做**：主密码只在 DSH 面板密码框输入，不经过对话、斜杠命令文本、工具参数或会话日志。解锁、锁定、记住/忘记主密码、审批决定都只在界面。
+- **解锁只能人来做**：AI 工具、斜杠命令与会话文本都不接受主密码；解锁只在本机人工操作的 DSH 面板密码框或终端 `kp unlock` 中发生，不进入对话或工具参数。锁定、记住/忘记主密码、审批决定与换库不是 AI 工具，AI 不能给自己授权。
 - **策略在 broker 强制执行**：目标主机白名单、未知主机审批（超时默认拒绝）、空闲自动锁定、锁屏/睡眠唤醒自动锁定、错误次数锁定。
 - **可校验审计**：JSON Lines，带 `seq / prev / hash`；`audit verify` 能指出 `first_bad`，并兼容校验 0.3.x 产生的 Python 哈希链（保留 `30.0` 等数字原始拼写）。
 - **开源仓库已剥离敏感物**：不含密码库、SSH 私钥、运行 token、`master.dpapi`、审计日志、个人 `config.json`。门禁见 [`scripts/secret-scan.mjs`](scripts/secret-scan.mjs)，威胁模型见 [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md)（英文版 [THREAT_MODEL.md](THREAT_MODEL.md)）。
@@ -30,7 +30,7 @@
 | **凭证** | 搜索条目列表（标题、用户名、URL、分组路径），“复制用户名”带“已复制”反馈，每条显示允许的 host、最近使用时间与次数。配置了 TOTP 的条目显示当前验证码 + 倒计时环。 |
 | **访问策略** | 可视化表单：主机白名单宽松/严格、未知主机审批开关、审批载体（DSH 审批卡 / 桌面小窗）、空闲自动锁定（默认 30 分钟，0=关闭）、锁屏自动锁定、睡眠唤醒自动锁定；条目级 `entry_hosts` 标签可增删。保存前二次确认，原子写回配置（保留 `.bak`）并热加载，不丢已解锁状态。凭证库路径不在这里改，避免误操作；请用概览的「更改路径」。 |
 | **审计日志** | 按动作、条目筛选；相对时间 + 绝对时间提示；“加载更多”；校验哈希链并带时间。 |
-| **授权与审批** | 待审批请求、允许一次 / 锁定前一直允许 / 拒绝、“锁定前一直允许”授权可撤销、已决历史。全局审批卡：Esc=拒绝，焦点落在卡片而非允许按钮，最佳努力提示音/桌面通知，超时或锁定自动拒绝。 |
+| **授权与审批** | 待审批请求、允许一次 / 锁定前一直允许 / 拒绝、“锁定前一直允许”授权可撤销、已决历史。全局审批卡：焦点在卡片内时 Esc=拒绝（焦点在 DSH 其他位置时不会劫持 Esc），焦点落在卡片而非允许按钮，最佳努力提示音/桌面通知，超时、锁定或换库自动拒绝。 |
 | **自检** | 检查 broker 运行状态、锁状态与条目数、凭证库文件、DPAPI 记住状态、审计哈希链；不展示启动脚本、Python、token 等技术路径。确认后“重启 broker”会重读配置，有 DPAPI 记住的主密码时自动解锁。 |
 
 侧栏钥匙图标带状态点：绿=已解锁、琥珀=已锁定、红=有待审批、灰=未运行。
@@ -58,7 +58,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness，支持 bundle（`>=0.3.0-rc.2 <0.4.0`）。
+- DeepSeek Harness，支持 bundle（`engines.dsh` 声明 `>=0.3.0-rc.2 <0.4.0-0`）。
 - Node.js 22+（DSH 桌面版自带 Electron/Node 运行时；开发构建用 pnpm 11）。
 - KeePassXC CLI 2.7+ 在 `PATH` 上，或在配置 `keepassxc_cli` 填绝对路径。
 - **不需要 Python**。
@@ -89,14 +89,14 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 
 ### 配置参考
 
-用户配置默认在 `%LOCALAPPDATA%/kp-broker/config.json`（状态目录可用插件 `stateDir` / `KP_STATE_DIR` 覆盖）；`broker/config.example.json` 是模板，**不要再把运行配置放进仓库或安装包目录**。首次创建/迁移时会自动查找旧 `<包根>/broker/config.json`、旧 profile 的 pnpm 虚拟 store 中 `dsh-credential-bridge@0.3.x` 包内配置、`KP_BROKER_DIR`/旧插件 `brokerDir` 指向的 `config.json`；迁移时按**旧配置所在目录**把 `database`/`index_file`/路径型 `keepassxc_cli` 固化成绝对路径并去掉 `paths_root`，避免相对路径搬家后失准。旧插件行里的 `database` 覆盖会一次性写入新配置（写标记后不再拦截面板设置）。如果你手动把旧配置放在别处，可把 `config.json` 复制到 `%LOCALAPPDATA%\kp-broker\config.json` 再启动（建议先把相对路径改为绝对路径）。配置内容：
+用户配置默认在 `%LOCALAPPDATA%/kp-broker/config.json`（状态目录可用插件 `stateDir` / `KP_STATE_DIR` 覆盖）；`broker/config.example.json` 是模板，**不要再把运行配置放进仓库或安装包目录**。首次创建/迁移时会自动查找旧 `<包根>/broker/config.json`、旧 profile 的 pnpm 虚拟 store 中 `dsh-credential-bridge@0.3.x` 包内配置、`KP_BROKER_DIR`/旧插件 `brokerDir` 指向的 `config.json`；迁移时按**旧配置所在目录**把 `database`/`index_file`/路径型 `keepassxc_cli` 固化成绝对路径并去掉 `paths_root`，避免相对路径搬家后失准。旧插件行里的 `database` 覆盖会一次性写入新配置（写标记后不再拦截面板设置）。迁移只能读取仍在磁盘上的旧配置：如果包管理器已经删光旧版本目录且没有备份，就无法自动恢复，需要从备份放回 `config.json` 或在面板重建策略/路径。配置内容：
 
 - `database`：KeePassXC 库文件；建议直接用面板「更改路径」保存（会校验 `.kdbx/.kdb4`、存在、文件非空）。默认示例是 `~/.kp-bridge/vault.kdbx`，需要自己指定。
 - `keepassxc_cli`：默认 `keepassxc-cli` 走 `PATH`；也可填绝对路径。
 - `index_file`、`host`、`port`：可选。
 - 运行状态同目录：`token`、`master.dpapi`、`audit.log`、`broker.log`。这些都不入库。
 - 配置中相对路径默认相对配置文件所在目录，`"paths_root": ".."` 或 `KP_WORKSPACE_ROOT` 可改基目录。
-- 环境变量回退：`KP_BROKER_CONFIG`（显式配置）、`KP_STATE_DIR`、`KP_PORT`、`KP_HOST`。`KP_BROKER_DIR` 仅用于迁移旧布局。
+- 环境变量回退：`KP_BROKER_CONFIG`（显式配置）、`KP_STATE_DIR`、`KP_PORT`、`KP_HOST`（Host 客户端与 broker 进程都读取；CLI `--port` 优先于 `KP_PORT`）。`KP_BROKER_DIR` 仅用于迁移旧布局。
 - 升级兼容：若升级后旧版 Python broker 仍占用端口，宿主会识别旧版本并在概览提示「重启 broker」；点「自检 → 重启 broker」即可切到内置 Node 引擎。未重启前不要修改策略或凭证库路径，避免旧进程写入旧配置。新 broker 在后台执行 DPAPI/Windows Hello 自动解锁，HTTP 先开始监听，不会因等待 Hello 被启动探测杀掉。
 
 模板 `broker/config.example.json` 默认开启严格主机白名单、DSH 内未知主机审批、30 分钟空闲锁、锁屏/唤醒自动锁。条目 URL 补齐后可在面板按需调整。
@@ -165,7 +165,7 @@ node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 
 ## 配置字段
 
-- `exec`：命令白名单、禁用参数/子串、超时；`-v`、`--trace`、`--libcurl`、`-K`、`-E`、`ProxyCommand` 等默认被拒。与配置无关，curl 的代理/重定向/改写目标选项与 ssh `-J/--jump` 永远被拒，`argv[0]` 带路径一律拒绝；mysql/psql/sqlcmd 的默认主机、DSN 主机、配置文件重定向选项同样受控。
+- `exec`：命令白名单、额外禁用参数/子串、超时；缺省时继承模板的拒绝项（`-v`、`--trace`、`--libcurl`、`-K`、`-E`、`ProxyCommand` 等）。与配置无关的最低拒绝集：curl 的 `-K/--config`、代理/重定向/改写目标/SOCKS/unix-socket 选项（短选项解析会在首个取值选项处停止，`-dK` 这类附带值不会误报）；ssh 的 `-J/-F/-D/-L/-R` 硬拒绝，`-o` 仅允许一小组安全配置项（`PKCS11Provider`、`SecurityKeyProvider`、`ProxyCommand/ProxyJump/LocalCommand/HostName/...Forward` 以及其他未知项一律 fail-closed），`-B/-b/-W/-o/-p/-s` 等选项按 OpenSSH 精确参数表解析、绝不把绑定地址或选项值误当目标；`argv[0]` 带路径一律拒绝；mysql/psql/sqlcmd 的默认主机、DSN 主机、配置文件重定向选项同样受控。
 - `security`：`idle_lock_minutes`（默认 30；0=关闭）、`auto_unlock`、`require_hello`（Windows Hello 可选）、`lock_on_lock_screen`、`lock_on_resume`、解锁失败次数/锁定秒数。
 - `policy`：`host_enforcement`（`off`/`enforce`）、`approve_unknown_hosts`、`approval_mode`（`dsh`/`tk`）、`approval_timeout_sec`（5–600）、`entry_hosts`（`{ "条目路径或标题": ["api.example.com"] }`）、`default_allow_hosts`。
 - `http`：超时与最大响应字节。
@@ -179,13 +179,15 @@ node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 ```bash
 pnpm typecheck          # tsc --noEmit
 pnpm build              # esbuild：lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
-pnpm test:host          # Host 路由契约 + Config schema + 工具 smoke
+pnpm test:host          # Host 路由 + Config schema + runtime + 工具契约/smoke
 pnpm secret-scan        # 命中密码库/私钥/token/私钥块/个人路径/旧 Python 产物即失败
-pnpm test:broker        # Node 引擎单测 + Windows/KeePassXC 集成（临时库/临时端口）
+pnpm test:broker        # 无 KeePassXC 单测 + Windows/KeePassXC 集成（临时库/临时端口）
 pnpm test               # 以上全部（Linux 自动跳过 Windows 集成）
 ```
 
 `tests/broker.test.mjs` 覆盖：列表/脱敏、主机策略、HTTP 能力与重定向限制、TOTP 错误、Node CLI、审计哈希链（含旧 Python 浮点写法兼容与篡改定位）、审批/授权/历史、空闲与会话锁、策略保存/热加载、锁定/解锁、DPAPI 记住/自动解锁/忘记、失败锁定、导出 XML 元数据解析、**凭证库路径切换（锁定、清 DPAPI、备份、非法路径拒绝）**。所有测试用临时库、临时状态目录、临时回环端口，不碰真实库与生产端口 18765。
+
+`tests/broker-unit.test.mjs` 是不需要 KeePassXC 的纯单测（配置默认值与 `keepassxc_cli` 解析、SSH 选项解析、策略/审批代次、锁与在途操作取消、配置重载/回滚、请求守卫、截断响应与 AbortSignal、打包门禁），Linux CI 也会执行；`tests/tool-contract.test.mjs` 校验六个 DSH 工具转发 `exec.signal`。Windows + KeePassXC 的 `tests/broker.test.mjs` 负责真实 CLI/DPAPI 集成。
 
 CI 在 Ubuntu 跑类型/构建/单测/secret scan/pack check；Windows 安装 KeePassXC 后跑完整 broker 集成测试。
 

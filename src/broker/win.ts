@@ -11,10 +11,17 @@ function encodePs(script: string): string {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 
-function runPs(script: string, opts: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+function runPs(
+  script: string,
+  opts: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     if (!IS_WIN) {
       resolve({ code: 1, stdout: "", stderr: "Windows only" });
+      return;
+    }
+    if (opts.signal?.aborted) {
+      resolve({ code: 130, stdout: "", stderr: "已取消" });
       return;
     }
     const env = { ...process.env, ...(opts.env || {}) };
@@ -26,9 +33,30 @@ function runPs(script: string, opts: { input?: string; timeoutMs?: number; env?:
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let done = false;
+    let abortFallback: NodeJS.Timeout | undefined;
+    const onAbort = () => {
+      if (done) return;
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      // PowerShell may not emit close promptly if a dialog is blocking; bound
+      // the wait so a cancelled caller settles.
+      abortFallback = setTimeout(() => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ code: 130, stdout: Buffer.concat(out).toString("utf8"), stderr: "已取消" });
+      }, 1000);
+      abortFallback.unref?.();
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
+      clearTimeout(abortFallback);
+      opts.signal?.removeEventListener("abort", onAbort);
       try {
         child.kill();
       } catch {
@@ -45,12 +73,16 @@ function runPs(script: string, opts: { input?: string; timeoutMs?: number; env?:
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(abortFallback);
+      opts.signal?.removeEventListener("abort", onAbort);
       resolve({ code: 1, stdout: "", stderr: String(e?.message || e) });
     });
     child.on("close", (code) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(abortFallback);
+      opts.signal?.removeEventListener("abort", onAbort);
       resolve({ code: code ?? 1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     });
     if (opts.input !== undefined) child.stdin.end(opts.input, "utf8");
@@ -209,10 +241,13 @@ export async function desktopApprover(args: {
   host: string;
   detail: string;
   timeout: number;
+  signal?: AbortSignal;
 }): Promise<string> {
   if (!IS_WIN) return "deny";
+  if (args.signal?.aborted) return "deny";
   const r = await runPs(APPROVE_PS, {
     timeoutMs: (Math.max(5, args.timeout) + 15) * 1000,
+    signal: args.signal,
     env: {
       KP_APPROVE_ENTRY: args.entry,
       KP_APPROVE_ACTION: args.action,

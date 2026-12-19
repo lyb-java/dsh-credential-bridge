@@ -13,7 +13,14 @@ export function monoSeconds(): number {
   return Number(process.hrtime.bigint()) / 1e9;
 }
 
-export type Approver = (args: { entry: string; action: string; host: string; detail: string; timeout: number }) => Promise<string>;
+export type Approver = (args: {
+  entry: string;
+  action: string;
+  host: string;
+  detail: string;
+  timeout: number;
+  signal?: AbortSignal;
+}) => Promise<string>;
 
 interface PendingApproval {
   id: string;
@@ -161,6 +168,14 @@ export class Broker {
     if (!same) {
       this.denyAllApprovals();
       this.grants.clear();
+      // Cancel in-flight CLI/command/HTTP work on the OLD vault before
+      // replacing it, so a response arriving after the switch can never use
+      // the previous vault's password or cache.
+      try {
+        if (!this.vault.lock()) this.vault.cancelOperations();
+      } catch {
+        /* replacement still drops the reference */
+      }
       this.vault = new Vault(newCfg, [...this.vault.unlockArgs], null);
       try {
         if (fs.existsSync(this.masterFile)) fs.unlinkSync(this.masterFile);
@@ -190,7 +205,14 @@ export class Broker {
   }
 
   // ------------------------------------------------------------ approvals
-  queueApproval(entry: string, action: string, host: string, detail: string, timeout: number): Promise<string> {
+  queueApproval(
+    entry: string,
+    action: string,
+    host: string,
+    detail: string,
+    timeout: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const aid = crypto.randomBytes(6).toString("hex");
     return new Promise<string>((resolve) => {
       const item: PendingApproval = {
@@ -206,10 +228,12 @@ export class Broker {
       };
       let settled = false;
       let timer: NodeJS.Timeout | null = null;
+      let onAbort: (() => void) | undefined;
       const finish = (choice: string) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
         const finalChoice = item.decision ?? choice;
         this.pending.delete(aid);
         const normalized = ["once", "until_lock", "deny"].includes(finalChoice) ? finalChoice : "deny";
@@ -223,6 +247,14 @@ export class Broker {
         finish("deny");
       }, item.timeout * 1000);
       timer.unref?.();
+      onAbort = () => {
+        if (item.decision === null) item.decision = "deny";
+        finish("deny");
+      };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }
     });
   }
 
@@ -383,31 +415,54 @@ export class Broker {
     return out;
   }
 
-  async authorizeHost(entry: string, host: string, action: string, detail = ""): Promise<[boolean, string | null]> {
+  async authorizeHost(
+    entry: string,
+    host: string,
+    action: string,
+    detail = "",
+    signal?: AbortSignal,
+  ): Promise<[boolean, string | null]> {
     const pol = this.cfg.policy || {};
     const h = normHost(host);
     if (!h) return [true, null];
+    if (signal?.aborted) return [false, "请求已取消"];
+    if (this.vault.isLocked()) return [false, "凭证库已锁定"];
+    // Bind this authorization decision to one unlock generation. A lock (and
+    // any later re-unlock) while the lookup or approval is pending invalidates
+    // it; `until_lock` grants must never cross a lock boundary.
+    const vaultRef = this.vault;
+    const epoch = vaultRef.epoch;
     const key = grantKey(entry, h, action);
-    if (h && ((await this.allowedHosts(entry)).has(h) || this.grants.has(key))) return [true, null];
+    if (h && ((await this.allowedHosts(entry)).has(h) || this.grants.has(key))) {
+      if (signal?.aborted) return [false, "请求已取消"];
+      if (this.vault !== vaultRef || this.vault.isLocked() || this.vault.epoch !== epoch) {
+        return [false, "凭证库在授权期间已锁定或重新解锁，本次请求被拒绝"];
+      }
+      return [true, null];
+    }
     if (pol.approve_unknown_hosts) {
       const timeout = Math.floor(Number(pol.approval_timeout_sec ?? 45) || 45);
       let choice = "deny";
       try {
         if (String(pol.approval_mode ?? "tk").toLowerCase() === "dsh") {
-          choice = await this.queueApproval(entry, action, h, detail, timeout);
+          choice = await this.queueApproval(entry, action, h, detail, timeout, signal);
         } else if (this.approver) {
-          choice = await this.approver({ entry, action, host: h, detail, timeout });
+          choice = await this.approver({ entry, action, host: h, detail, timeout, signal });
         }
       } catch {
         choice = "deny";
       }
+      if (signal?.aborted) {
+        this.audit({ action: "approve", entry, host: h, op: action, choice: "deny", reason: "request-cancelled" });
+        return [false, "请求已取消"];
+      }
       if (choice === "once" || choice === "until_lock") {
-        if (this.vault.isLocked()) {
+        if (this.vault !== vaultRef || this.vault.isLocked() || this.vault.epoch !== epoch) {
           this.audit({
             action: "approve", entry, host: h, op: action, choice: "deny",
-            reason: "vault-locked-during-approval",
+            reason: "vault-locked-or-reunlocked-during-approval",
           });
-          return [false, "凭证库在审批期间已锁定，本次请求被拒绝"];
+          return [false, "凭证库在审批期间已锁定或重新解锁，本次请求被拒绝"];
         }
         if (choice === "until_lock") this.grants.add(key);
         this.audit({ action: "approve", entry, host: h, op: action, choice });

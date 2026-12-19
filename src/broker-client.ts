@@ -35,6 +35,8 @@ export interface BrokerCall {
   json: any;
   error?: string;
   offline?: boolean;
+  /** True when the caller's AbortSignal cancelled this request. */
+  aborted?: boolean;
 }
 
 export interface BridgePaths {
@@ -260,18 +262,29 @@ export class BrokerClient {
     }
   }
 
-  async call(method: "GET" | "POST", apiPath: string, body?: unknown, timeoutMs = 30_000): Promise<BrokerCall> {
+  async call(
+    method: "GET" | "POST",
+    apiPath: string,
+    body?: unknown,
+    timeoutMs = 30_000,
+    signal?: AbortSignal,
+  ): Promise<BrokerCall> {
     const { host, port } = this.address();
     const token = this.token();
     if (!token) {
       return { status: 0, json: null, offline: true, error: "broker 尚未启动（找不到 token 文件）" };
     }
+    if (signal?.aborted) {
+      return { status: 0, json: null, aborted: true, error: "请求已取消" };
+    }
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
     return await new Promise<BrokerCall>((resolve) => {
       let settled = false;
+      let onAbort: (() => void) | undefined;
       const finish = (r: BrokerCall) => {
         if (!settled) {
           settled = true;
+          if (onAbort) signal?.removeEventListener("abort", onAbort);
           resolve(r);
         }
       };
@@ -283,6 +296,8 @@ export class BrokerClient {
       const req = http.request({ host, port, path: apiPath, method, headers }, (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
+        const incomplete = (error: string) =>
+          finish({ status: 0, json: null, error });
         res.on("end", () => {
           const text = Buffer.concat(chunks).toString("utf8");
           let json: any = null;
@@ -299,7 +314,27 @@ export class BrokerClient {
             finish({ status, json, error });
           }
         });
+        // A broker killed mid-response must never leave this promise pending.
+        // `error`/`aborted` cover Node versions where only those fire; `close`
+        // with `res.complete === false` is the final safety net.
+        res.on("aborted", () => incomplete("broker 响应被中止（连接提前关闭）"));
+        res.on("error", (e: Error) => incomplete("broker 响应中断：" + String(e?.message || e)));
+        res.on("close", () => {
+          if (!res.complete) incomplete("broker 响应不完整（连接提前关闭）");
+        });
       });
+      onAbort = () => {
+        // Destroying the socket is forwarded to the broker; the server aborts
+        // its /exec or /http work when the client closes the connection.
+        try {
+          req.destroy(Object.assign(new Error("请求已取消"), { name: "AbortError" }));
+        } catch {
+          /* ignore */
+        }
+        finish({ status: 0, json: null, aborted: true, error: "请求已取消" });
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
       req.setTimeout(timeoutMs, () => req.destroy(new Error("broker 请求超时")));
       req.on("error", (e: NodeJS.ErrnoException) => {
         const refused = e?.code === "ECONNREFUSED" || e?.code === "ECONNRESET";
@@ -315,8 +350,8 @@ export class BrokerClient {
     });
   }
 
-  async health(): Promise<BrokerCall> {
-    return await this.call("GET", "/health", undefined, 5000);
+  async health(signal?: AbortSignal): Promise<BrokerCall> {
+    return await this.call("GET", "/health", undefined, 5000, signal);
   }
 
   private configPolicy(): PolicyView {
@@ -328,8 +363,8 @@ export class BrokerClient {
   }
 
   /** What the panel shows: broker health + live policy + pending approvals. */
-  async status(): Promise<any> {
-    const r = await this.health();
+  async status(signal?: AbortSignal): Promise<any> {
+    const r = await this.health(signal);
     const online = r.status === 200 && r.json?.ok === true;
     const p = this.paths();
     let policy = this.configPolicy();
@@ -340,8 +375,8 @@ export class BrokerClient {
       // polls status every few seconds, so three sequential round-trips per
       // poll would add needless latency and load.
       const [pr, ap] = await Promise.all([
-        this.call("GET", "/policy", undefined, 4000),
-        this.call("GET", "/approvals", undefined, 4000),
+        this.call("GET", "/policy", undefined, 4000, signal),
+        this.call("GET", "/approvals", undefined, 4000, signal),
       ]);
       if (pr.status === 200 && pr.json?.ok) {
         policy = policyFromBroker(pr.json);
@@ -356,6 +391,7 @@ export class BrokerClient {
     return {
       ok: true,
       online,
+      aborted: r.aborted === true,
       health: online ? r.json : null,
       error: online ? undefined : r.error || "broker 未运行",
       policy,

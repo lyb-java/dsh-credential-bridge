@@ -62,7 +62,7 @@ jobs:
           set -e
           tar -tzf dsh-credential-bridge-*.tgz > /tmp/pack-files.txt
           cat /tmp/pack-files.txt
-          if grep -E '(^|/)(config\.json|token|master\.dpapi|audit\.log|broker\.log)(\.bak.*|\.tmp.*)?$|\.(kdbx|key|pem|ppk|p12|pfx|jks|keystore|psafe3|py|pyc)$|(^|/)\.env' /tmp/pack-files.txt; then
+          if grep -Ei '(^|/)(config\.json|token|master\.dpapi|audit\.log|broker\.log|id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.bak.*|\.tmp.*)?$|\.(kdbx|kdbx-wal|kdbx-old|kdb|key|keyx|pem|ppk|p12|pfx|jks|keystore|psafe3|py|pyc|log|pid)$|(^|/)\.env' /tmp/pack-files.txt; then
             echo "Refusing to release: tarball contains forbidden files" >&2
             exit 1
           fi

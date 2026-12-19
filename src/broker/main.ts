@@ -25,6 +25,7 @@ export { dpapiEntropy, validateVaultPath, atomicWriteConfig, resolveConfig } fro
 export { dpapiProtect, dpapiUnprotect } from "./win";
 export { loadConfig } from "./config";
 export { runProcess } from "./proc";
+export { createBrokerServer } from "./http";
 
 interface Args {
   config?: string;
@@ -110,6 +111,17 @@ async function main(): Promise<number> {
   if (args.database) {
     cfg.database = args.database;
     cfg._database_override = args.database;
+  }
+  // Match BrokerClient.address() and the documented environment fallback:
+  // config file is the base, KP_HOST/KP_PORT override it, CLI --port wins.
+  if (process.env.KP_HOST && process.env.KP_HOST.trim()) cfg.host = process.env.KP_HOST.trim();
+  if (process.env.KP_PORT) {
+    const envPort = Number(process.env.KP_PORT);
+    if (!Number.isInteger(envPort) || envPort <= 0 || envPort > 65535) {
+      console.error("KP_PORT 非法（需为 1-65535 的整数）");
+      return 2;
+    }
+    cfg.port = envPort;
   }
   if (args.port) cfg.port = args.port;
   cfg._config_path = resolved.configPath;
@@ -227,13 +239,23 @@ async function main(): Promise<number> {
   if (backgroundUnlock) {
     void (async () => {
       const startingVault = broker.vault;
+      const startingEpoch = startingVault.epoch;
       const auto = await broker.tryAutoUnlock(null);
       if (auto.note) {
         if (auto.master !== null) console.log(auto.note);
         else console.error(auto.note);
       }
       if (!auto.master) return;
-      if (broker.vault !== startingVault || !broker.vault.isLocked()) return;
+      // If the user unlocked and then explicitly locked (or switched vaults)
+      // while DPAPI/Hello was waiting, the stale background attempt must not
+      // revive the session. Any lock bumps the epoch, even lock→unlock→lock.
+      if (
+        broker.vault !== startingVault ||
+        startingVault.epoch !== startingEpoch ||
+        !broker.vault.isLocked()
+      ) {
+        return;
+      }
       try {
         await broker.vault.doUnlock(auto.master, true);
         const items = await broker.vault.listing(false, 0);

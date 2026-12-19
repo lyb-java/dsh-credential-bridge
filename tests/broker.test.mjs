@@ -233,10 +233,12 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
     },
     security: {
       idle_lock_minutes: 0, auto_unlock: true, require_hello: false,
+      lock_on_lock_screen: false, lock_on_resume: false,
       unlock_max_attempts: 3, unlock_lockout_sec: 2,
     },
     policy: {
       host_enforcement: "enforce", approve_unknown_hosts: false,
+      approval_mode: "tk",
       approval_timeout_sec: 5, entry_hosts: {}, default_allow_hosts: [],
     },
     http: { timeout_sec: 20, max_response_bytes: 200_000 },

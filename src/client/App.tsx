@@ -49,8 +49,19 @@ export function BridgePage() {
 
   const online = !!status?.online;
   const locked = online && status?.health?.locked === true;
-  const stateDot = !status ? "" : !online ? "bad" : locked ? "locked" : "ok";
-  const stateText = !status ? t.loading : !online ? t.offline : locked ? t.locked : t.running;
+  const degraded = statusError !== null;
+  const stateDot = degraded ? (status ? "warn" : "bad") : !status ? "" : !online ? "bad" : locked ? "locked" : "ok";
+  const stateText = degraded
+    ? status
+      ? t.statusStale
+      : t.statusUnreadable
+    : !status
+      ? t.loading
+      : !online
+        ? t.offline
+        : locked
+          ? t.locked
+          : t.running;
   const pending = Number(status?.pendingApprovals) || 0;
 
   const labels: Record<TabId, string> = {
@@ -113,6 +124,13 @@ export function BridgePage() {
           </button>
         </div>
       </div>
+
+      {degraded ? (
+        <div className="kpb-notice warn" role="status">
+          {t.statusStale}
+          {statusError ? ` · ${statusError}` : ""}
+        </div>
+      ) : null}
 
       <div className="kpb-tabs" role="tablist" aria-label={t.title}>
         {TAB_ORDER.map((id) => (

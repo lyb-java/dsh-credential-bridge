@@ -40,7 +40,8 @@ const forbiddenNames = [
   /(^|\/)config\.json\.(bak|tmp|old)/i,
   /(^|\/)(token|master\.dpapi|broker\.log|audit\.log(\..*)?)$/i,
   /(^|\/)\.env(\.|$)/i,
-  /\.(kdbx|kdbx-wal|kdbx-old|key|keyx|pem|ppk|p12|pfx|jks|keystore|psafe3)$/i,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
+  /\.(kdbx|kdbx-wal|kdbx-old|kdb|key|keyx|pem|ppk|p12|pfx|jks|keystore|psafe3)$/i,
   /\.(log|pid)$/i,
   /(^|\/)\.credentials(\.|$)/i,
 ];

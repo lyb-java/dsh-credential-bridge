@@ -160,19 +160,6 @@ export function ApprovalOverlay() {
     [poll],
   );
 
-  // Escape denies from anywhere while a card is open.
-  useEffect(() => {
-    if (!currentId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        void decide("deny");
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [currentId, decide]);
-
   if (items.length === 0) return null;
   const item = items[0];
   const total = Number(item.timeout) || 45;
@@ -189,6 +176,15 @@ export function ApprovalOverlay() {
       aria-modal="false"
       aria-labelledby="kpb-approval-title"
       style={{ outline: "none" }}
+      onKeyDown={(e) => {
+        // Only Escape originating inside the card denies. A global document
+        // listener used to swallow Escape pressed anywhere else in DSH.
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          void decide("deny");
+        }
+      }}
     >
       <style>{CSS}</style>
       <div className="kpb-overlay-head">

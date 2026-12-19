@@ -29,6 +29,14 @@ pnpm-debug.log*
 *.keystore
 *.kdb
 *.psafe3
+id_rsa
+id_rsa.*
+id_dsa
+id_dsa.*
+id_ecdsa
+id_ecdsa.*
+id_ed25519
+id_ed25519.*
 # Runtime auth tokens, DPAPI blobs, logs and lock files.
 token
 master.dpapi

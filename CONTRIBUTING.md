@@ -5,7 +5,7 @@ Thanks for helping improve `dsh-credential-bridge`.
 ## Ground rules
 
 1. **Never commit secrets or secret-bearing files.** No real or synthetic vault files, SSH keys, tokens, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, or `config.json`. Tests must use throwaway vaults in temp directories (see `tests/broker.test.mjs`). Run `pnpm secret-scan` and inspect `git status --short` / `git diff --cached --stat` before every commit.
-2. **Keep the core invariant**: no model-facing tool returns a master password, entry password, SSH private key or TOTP seed. Unlock/lock/remember/forget and approval decisions must remain UI-only (not tools, not slash-command arguments). If a change touches these boundaries, explain the threat-model impact in the PR and update `THREAT_MODEL.md`.
+2. **Keep the core invariant**: no model-facing tool returns a master password, entry password, SSH private key or TOTP seed. Unlock/lock/remember/forget and approval decisions stay human-only: DSH panel/UI or local human CLI (`kp`), never AI tools or slash-command arguments. If a change touches these boundaries, explain the threat-model impact in the PR and update `THREAT_MODEL.md`.
 3. **Broker policy must be enforced in the broker**, not only hidden in the UI. The DSH Host is a forwarding layer; clients such as `lib/kp.js` (and any leftover pre-0.4 `kp.py` copy retained from an old checkout/install) are outside it.
 4. Do not weaken redaction, host policy, timeout-default-deny, or token/auth checks for convenience. New capabilities need explicit policy and audit coverage.
 5. Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:` …). Keep PRs focused.
@@ -28,7 +28,9 @@ KP_KEEPASSXC_CLI="C:/Program Files/KeePassXC/keepassxc-cli.exe" pnpm test:broker
 - `src/client/*`: React UI. Rebuild `lib/client.js` with `pnpm build`.
 - `src/broker/*`, `src/shared/state.ts`: native TypeScript/Node broker engine, CLI and Windows helpers (PowerShell snippets embedded in `win.ts`). No third-party runtime dependencies; `keepassxc-cli` is the only external runtime tool. Bundled to `lib/broker.js` and `lib/kp.js`. `broker/` only keeps `config.example.json`.
 - `tests/host-routes.test.mjs`: fake-client contract tests for Host routes/auth helpers.
-- `tests/broker.test.mjs`: broker engine unit tests plus Windows/KeePassXC integration suite using a temp vault, temp state dir, temp loopback echo server and a free port. It must never touch a real vault or port 18765.
+- `tests/tool-contract.test.mjs`: bundles `src/tools.ts` with a stub `defineTool` and asserts all six tools forward `exec.signal` and return cancelled results when aborted.
+- `tests/broker-unit.test.mjs`: pure broker tests that run without KeePassXC (config/SSH/argv parsing, policy and approval epochs, lock cancellation, reload/rollback, request guard, truncated responses, pack gate). Keep any new core security test here or top-level in `broker.test.mjs` so it is not skipped when KeePassXC is absent.
+- `tests/broker.test.mjs`: additional unit tests plus the Windows/KeePassXC integration suite using a temp vault, temp state dir, temp loopback echo server and a free port. It must never touch a real vault or port 18765.
 
 ## Adding a feature checklist
 

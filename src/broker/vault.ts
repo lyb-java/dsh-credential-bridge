@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NotFoundError, ValidationError, VaultLockedError } from "./errors";
-import { runProcess } from "./proc";
+import { runProcess, type RunResult } from "./proc";
 import { progKey } from "./security";
 import { decodeBuffer, parseAttachments, parseExportXml, parseLs, secureUnlink, type ExportItem } from "./util";
 
@@ -62,6 +62,7 @@ export class Vault {
   private cache: ExportItem[] | null = null;
   private cacheAt = 0;
   private lockEpoch = 0;
+  private activeControllers = new Set<AbortController>();
   private readonly mutex = new AsyncLock();
 
   constructor(cfg: any, unlockArgs: string[], masterPw: string | null) {
@@ -84,16 +85,51 @@ export class Vault {
     return this.unlockedAtSec;
   }
 
+  /** Monotonic generation: increments on every lock, never reused across unlocks. */
+  get epoch(): number {
+    return this.lockEpoch;
+  }
+
+  /** Track an auxiliary operation (e.g. broker-side HTTP) that must abort on lock. */
+  beginOperation(): AbortController {
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    return controller;
+  }
+
+  endOperation(controller: AbortController): void {
+    this.activeControllers.delete(controller);
+  }
+
   /** Clear the in-memory master password and cache. Key-file vaults cannot be locked. */
   lock(): boolean {
     if (this.unlockArgs.includes("--no-password")) return false;
-    this.lockEpoch++;
+    this.revokeOperations();
     this.pw = null;
     this.locked = true;
     this.unlockedAtSec = 0;
+    return true;
+  }
+
+  /** Invalidate authority and abort in-flight work; used on vault switch even for key-file vaults. */
+  cancelOperations(): void {
+    this.revokeOperations();
+  }
+
+  private revokeOperations(): void {
+    this.lockEpoch++;
+    // Cancel every in-flight CLI/child operation; nothing may keep using the
+    // password or start new work after lock() returns.
+    for (const controller of [...this.activeControllers]) {
+      try {
+        controller.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.activeControllers.clear();
     this.cache = null;
     this.cacheAt = 0;
-    return true;
   }
 
   async doUnlock(master: string, forceVerify = false): Promise<void> {
@@ -146,18 +182,74 @@ export class Vault {
     return Buffer.from(parts.join("\n") + "\n", "utf8");
   }
 
-  private async runCli(args: string[], timeoutSec = 60, extraStdin?: string[]): Promise<{ rc: number; out: string; err: string }> {
+  private async runCli(
+    args: string[],
+    timeoutSec = 60,
+    extraStdin?: string[],
+    signal?: AbortSignal,
+  ): Promise<{ rc: number; out: string; err: string }> {
     if (this.locked) throw new VaultLockedError("凭证库已锁定");
-    const r = await runProcess(this.cli, args, {
-      input: this.cliStdin(extraStdin),
-      timeoutMs: Math.max(1, timeoutSec) * 1000,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    if (r.notFound) {
-      return { rc: 127, out: "", err: `keepassxc-cli 不存在或无法执行：${this.cli}` };
+    const epoch = this.lockEpoch;
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    const forwardAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
     }
-    if (r.timedOut) return { rc: 124, out: decodeBuffer(r.stdout), err: `keepassxc-cli 执行超时（${timeoutSec}s）` };
-    return { rc: r.rc, out: decodeBuffer(r.stdout), err: decodeBuffer(r.stderr) };
+    try {
+      const r = await runProcess(this.cli, args, {
+        input: this.cliStdin(extraStdin),
+        timeoutMs: Math.max(1, timeoutSec) * 1000,
+        maxBuffer: 64 * 1024 * 1024,
+        signal: controller.signal,
+      });
+      if (r.aborted || this.locked || this.lockEpoch !== epoch) {
+        if (signal?.aborted) throw new Error("请求已取消");
+        throw new VaultLockedError("凭证库已锁定");
+      }
+      if (r.notFound) {
+        return { rc: 127, out: "", err: `keepassxc-cli 不存在或无法执行：${this.cli}` };
+      }
+      if (r.timedOut) return { rc: 124, out: decodeBuffer(r.stdout), err: `keepassxc-cli 执行超时（${timeoutSec}s）` };
+      return { rc: r.rc, out: decodeBuffer(r.stdout), err: decodeBuffer(r.stderr) };
+    } finally {
+      signal?.removeEventListener("abort", forwardAbort);
+      this.activeControllers.delete(controller);
+    }
+  }
+
+  /**
+   * Run a non-vault child process (ssh-add, ssh-agent queries, icacls) under
+   * the same lock epoch and abort tracking as keepassxc-cli.
+   */
+  private async runTracked(
+    exe: string,
+    args: string[],
+    opts: { timeoutMs?: number; input?: Buffer | string; signal?: AbortSignal } = {},
+  ): Promise<RunResult> {
+    if (this.locked) throw new VaultLockedError("凭证库已锁定");
+    const epoch = this.lockEpoch;
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    const forwardAbort = () => controller.abort();
+    if (opts.signal) {
+      if (opts.signal.aborted) controller.abort();
+      else opts.signal.addEventListener("abort", forwardAbort, { once: true });
+    }
+    try {
+      const r = await runProcess(exe, args, {
+        timeoutMs: opts.timeoutMs,
+        input: opts.input,
+        signal: controller.signal,
+      });
+      if (opts.signal?.aborted) throw new Error("请求已取消");
+      if (r.aborted || this.locked || this.lockEpoch !== epoch) throw new VaultLockedError("凭证库已锁定");
+      return r;
+    } finally {
+      opts.signal?.removeEventListener("abort", forwardAbort);
+      this.activeControllers.delete(controller);
+    }
   }
 
   async paths(): Promise<string[]> {
@@ -227,9 +319,18 @@ export class Vault {
   }
 
   /** Plaintext secret — only ever called by runWithSecret / broker HTTP auth. */
-  async secret(itemPath: string): Promise<string> {
+  async secret(itemPath: string, signal?: AbortSignal): Promise<string> {
     return await this.mutex.run(async () => {
-      const { rc, out, err } = await this.runCli(["show", "-q", "-s", "-a", "Password", ...this.unlockArgs, this.db, itemPath]);
+      if (this.locked) throw new VaultLockedError("凭证库已锁定");
+      const epoch = this.lockEpoch;
+      const { rc, out, err } = await this.runCli(
+        ["show", "-q", "-s", "-a", "Password", ...this.unlockArgs, this.db, itemPath],
+        60,
+        undefined,
+        signal,
+      );
+      if (signal?.aborted) throw new Error("请求已取消");
+      if (this.locked || this.lockEpoch !== epoch) throw new VaultLockedError("凭证库已锁定");
       if (rc !== 0) throw new NotFoundError(err.trim() || `取值失败 rc=${rc}`);
       return out.replace(/[\r\n]+$/, "");
     });
@@ -281,8 +382,12 @@ export class Vault {
     argv: string[],
     useStdin = false,
     timeoutSec = 60,
+    signal?: AbortSignal,
   ): Promise<{ rc: number; stdout: string; stderr: string; sensitive: string[] }> {
-    const secret = await this.secret(entry);
+    const epoch = this.lockEpoch;
+    const secret = await this.secret(entry, signal);
+    if (signal?.aborted) throw new Error("请求已取消");
+    if (this.locked || this.lockEpoch !== epoch) throw new VaultLockedError("凭证库已锁定");
     if (!argv.length) throw new ValidationError("argv 不能为空");
     const exe = this.resolveExecutable(argv[0]);
     const realArgv = [exe, ...argv.slice(1).map((a) => a.replaceAll("{secret}", secret))];
@@ -290,14 +395,34 @@ export class Vault {
     for (const a of realArgv) {
       if (a !== secret && a.includes(secret)) sensitive.push(Buffer.from(a, "utf8").toString("base64"));
     }
-    const r = await runProcess(realArgv[0], realArgv.slice(1), {
-      input: useStdin ? Buffer.from(secret + "\n", "utf8") : undefined,
-      timeoutMs: Math.max(1, timeoutSec) * 1000,
-    });
-    if (r.notFound) return { rc: 127, stdout: "", stderr: `命令不存在: ${argv[0]}`, sensitive };
-    if (r.timedOut) return { rc: 124, stdout: decodeBuffer(r.stdout), stderr: `执行超时（${timeoutSec}s）`, sensitive };
-    if (r.rc === 126 && r.error) return { rc: 126, stdout: "", stderr: `无法执行: ${r.error}`, sensitive };
-    return { rc: r.rc, stdout: decodeBuffer(r.stdout), stderr: decodeBuffer(r.stderr), sensitive };
+    const controller = new AbortController();
+    this.activeControllers.add(controller);
+    const forwardAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
+    }
+    try {
+      // A lock could have landed between secret() resolving and this spawn.
+      if (signal?.aborted) throw new Error("请求已取消");
+      if (this.locked || this.lockEpoch !== epoch) throw new VaultLockedError("凭证库已锁定");
+      const r = await runProcess(realArgv[0], realArgv.slice(1), {
+        input: useStdin ? Buffer.from(secret + "\n", "utf8") : undefined,
+        timeoutMs: Math.max(1, timeoutSec) * 1000,
+        signal: controller.signal,
+      });
+      if (r.aborted || this.locked || this.lockEpoch !== epoch) {
+        if (signal?.aborted) throw new Error("请求已取消");
+        throw new VaultLockedError("凭证库已锁定，命令已取消");
+      }
+      if (r.notFound) return { rc: 127, stdout: "", stderr: `命令不存在: ${argv[0]}`, sensitive };
+      if (r.timedOut) return { rc: 124, stdout: decodeBuffer(r.stdout), stderr: `执行超时（${timeoutSec}s）`, sensitive };
+      if (r.rc === 126 && r.error) return { rc: 126, stdout: "", stderr: `无法执行: ${r.error}`, sensitive };
+      return { rc: r.rc, stdout: decodeBuffer(r.stdout), stderr: decodeBuffer(r.stderr), sensitive };
+    } finally {
+      signal?.removeEventListener("abort", forwardAbort);
+      this.activeControllers.delete(controller);
+    }
   }
 
   entryCount(): number | null {
@@ -405,8 +530,8 @@ export class Vault {
     return this.sshCfg.ssh_add || "ssh-add";
   }
 
-  async sshList(): Promise<{ count: number; keys: string[]; note: string }> {
-    const r = await runProcess(this.sshAddExe(), ["-l"], { timeoutMs: 30_000 });
+  async sshList(signal?: AbortSignal): Promise<{ count: number; keys: string[]; note: string }> {
+    const r = await this.runTracked(this.sshAddExe(), ["-l"], { timeoutMs: 30_000, signal });
     const out = decodeBuffer(r.stdout);
     const err = decodeBuffer(r.stderr);
     const keys: string[] = [];
@@ -416,13 +541,20 @@ export class Vault {
     return { count: keys.length, keys, note: keys.length ? "" : err.trim() || "agent 里没有钥匙" };
   }
 
-  async sshClear(): Promise<{ rc: number; stdout: string; stderr: string }> {
-    const r = await runProcess(this.sshAddExe(), ["-D"], { timeoutMs: 30_000 });
+  async sshClear(signal?: AbortSignal): Promise<{ rc: number; stdout: string; stderr: string }> {
+    const r = await this.runTracked(this.sshAddExe(), ["-D"], { timeoutMs: 30_000, signal });
     return { rc: r.rc, stdout: decodeBuffer(r.stdout).trim(), stderr: decodeBuffer(r.stderr).trim() };
   }
 
-  async sshLoad(entry: string, attachment?: string | null): Promise<Record<string, any>> {
+  async sshLoad(entry: string, attachment?: string | null, signal?: AbortSignal): Promise<Record<string, any>> {
+    const startEpoch = this.lockEpoch;
+    const ensureLive = () => {
+      if (this.locked || this.lockEpoch !== startEpoch) {
+        throw new VaultLockedError("凭证库已锁定或已换库，SSH 载入已取消");
+      }
+    };
     const items = await this.attachments(entry);
+    ensureLive();
     if (!items.length) throw new NotFoundError("该条目没有附件（私钥要作为附件存进 kdbx）");
     const names = items.map((a) => a.name);
     let name: string;
@@ -434,34 +566,42 @@ export class Vault {
     } else {
       throw new NotFoundError(`条目有 ${items.length} 个附件，请用 attachment 指定: ${JSON.stringify(names)}`);
     }
-    const before = new Set((await this.sshList()).keys);
+    const before = new Set((await this.sshList(signal)).keys);
+    ensureLive();
     const tmp = path.join(os.tmpdir(), `kp-${crypto.randomBytes(8).toString("hex")}.key`);
     try {
       const { rc, err } = await this.runCli(
         ["attachment-export", "-q", ...this.unlockArgs, this.db, entry, name, tmp],
         60,
+        undefined,
+        signal,
       );
+      ensureLive();
       if (rc !== 0) throw new Error(err.trim() || `导出附件失败 rc=${rc}`);
       const user = process.env.USERNAME || "";
       if (process.platform === "win32" && user) {
         try {
-          await runProcess("icacls", [tmp, "/inheritance:r", "/grant:r", `${user}:F`], { timeoutMs: 15_000 });
-        } catch {
+          await this.runTracked("icacls", [tmp, "/inheritance:r", "/grant:r", `${user}:F`], { timeoutMs: 15_000, signal });
+        } catch (e) {
+          if (e instanceof VaultLockedError) throw e;
           /* best effort */
         }
       }
+      ensureLive();
       const cmd = [this.sshAddExe()];
       const life = Math.floor(Number(this.sshCfg.lifetime_sec) || 0);
       if (life > 0) cmd.push("-t", String(life));
       cmd.push(tmp);
-      const r = await runProcess(cmd[0], cmd.slice(1), { timeoutMs: 30_000 });
+      const r = await this.runTracked(cmd[0], cmd.slice(1), { timeoutMs: 30_000, signal });
+      ensureLive();
       const addOut = decodeBuffer(r.stdout);
       const addErr = decodeBuffer(r.stderr);
       if (r.rc !== 0) throw new Error((addErr || addOut).trim() || `ssh-add 失败 rc=${r.rc}`);
     } finally {
       secureUnlink(tmp);
     }
-    const after = (await this.sshList()).keys;
+    const after = (await this.sshList(signal)).keys;
+    ensureLive();
     return {
       ok: true,
       entry,

@@ -57,6 +57,133 @@ const CURL_VALUE_OPTIONS_LONG = new Set([
 ]);
 const CURL_VALUE_OPTIONS_SHORT = new Set("AbcCdDeEFHKmoPQRtTuUwxXyYz".split(""));
 
+/** Option characters in a curl short cluster, stopping at the first value-taking option. */
+function curlShortOptionChars(cluster: string): string[] {
+  const chars: string[] = [];
+  for (const ch of cluster) {
+    chars.push(ch);
+    if (CURL_VALUE_OPTIONS_SHORT.has(ch)) break;
+  }
+  return chars;
+}
+
+// Code-level minimums: these can never be disabled by config. The template
+// deny lists are additional layers, not the only line of defence.
+const CURL_HARD_DENIED_LONG = new Set([...CURL_DENIED_LONG, "--config"]);
+const CURL_HARD_DENIED_SHORT = new Set([...CURL_DENIED_SHORT, "K"]);
+
+// Exact OpenSSH client option table (ssh(1), OpenSSH 9/10):
+//   value options: B b c D E e F I i J L l m O o P p Q R S W w
+//   flags:         4 6 A a C f G g K k M N n q s T t V v X x Y y
+const SSH_VALUE_OPTIONS = new Set("BbcDEeFIiJLlmOoPpQRSWw".split(""));
+const SSH_FLAG_OPTIONS = new Set("46AaCfGgKkMNnqsTtVvXxYy".split(""));
+const SSH_HARD_DENIED_OPTION_CHARS = new Map<string, string>([
+  ["J", "ssh 的跳板选项 -J/--jump 被禁止"],
+  ["F", "ssh 的 -F 配置文件选项被禁止（可能通过 ProxyCommand 绕过目标策略）"],
+  ["D", "ssh 的动态转发 -D 被禁止（可绕过目标主机策略）"],
+  ["L", "ssh 的本地转发 -L 被禁止（可绕过目标主机策略）"],
+  ["R", "ssh 的远程转发 -R 被禁止（可绕过目标主机策略）"],
+]);
+// `-o` is allow-listed rather than deny-listed: OpenSSH adds new directives
+// (e.g. PKCS11Provider / SecurityKeyProvider can load a local library), so a
+// blacklist can never be complete. Unknown keywords fail closed.
+const SSH_SAFE_OPTION_KEYWORDS = new Set([
+  "batchmode", "certificatefile", "challengeresponseauthentication", "ciphers",
+  "compression", "compressionlevel", "connectionattempts", "connecttimeout",
+  "globalknownhostsfile", "hashknownhosts", "hostkeyalgorithms", "identitiesonly",
+  "identityfile", "kbdinteractiveauthentication", "kexalgorithms", "loglevel", "macs",
+  "numberofpasswordprompts", "passwordauthentication", "port", "preferredauthentications",
+  "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "pubkeyauthentication",
+  "rekeylimit", "serveralivecountmax", "serveraliveinterval", "stricthostkeychecking",
+  "tcpkeepalive", "updatehostkeys", "user", "userknownhostsfile",
+]);
+const SSH_HARD_DENIED_SUBSTRINGS = [
+  "proxycommand", "localcommand", "permitlocalcommand", "knownhostscommand",
+  "identityagent", "proxyjump", "localforward", "remoteforward", "dynamicforward",
+];
+
+interface SshParsed {
+  hosts: string[];
+  options: { name: string; value: string | null }[];
+  error: string | null;
+}
+
+function sshDestinationHost(raw: string): string {
+  return normHost(String(raw).replace(/^.*@/, ""));
+}
+
+function hostFromHostPort(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.startsWith("[")) {
+    const end = s.indexOf("]");
+    return end > 1 ? s.slice(1, end) : null;
+  }
+  const idx = s.lastIndexOf(":");
+  if (idx > 0 && /^\d+$/.test(s.slice(idx + 1))) return s.slice(0, idx);
+  return s;
+}
+
+function sshOptionKeyword(value: string): string | null {
+  const m = /^\s*([A-Za-z][A-Za-z0-9]*)/.exec(value);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * Option-aware OpenSSH argv parser. It consumes exactly the documented
+ * value-taking options (including attached values and short-flag clusters),
+ * so a bind address (-B/-b) can never masquerade as the destination.
+ */
+function parseSshArgs(args: string[]): SshParsed {
+  const hosts: string[] = [];
+  const options: { name: string; value: string | null }[] = [];
+  const add = (h: string) => {
+    const n = normHost(h);
+    if (n && !hosts.includes(n)) hosts.push(n);
+  };
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === "--") {
+      const dest = args[i + 1];
+      if (dest !== undefined) add(sshDestinationHost(dest));
+      return { hosts, options, error: null };
+    }
+    if (a.startsWith("-") && a.length > 1) {
+      for (let j = 1; j < a.length; j++) {
+        const ch = a[j];
+        if (SSH_VALUE_OPTIONS.has(ch)) {
+          let value: string;
+          if (j + 1 < a.length) {
+            value = a.slice(j + 1);
+          } else {
+            i++;
+            if (i >= args.length) return { hosts, options, error: `ssh 选项 -${ch} 缺少参数` };
+            value = args[i];
+          }
+          options.push({ name: ch, value });
+          if (ch === "W") {
+            const h = hostFromHostPort(value);
+            if (!h) return { hosts, options, error: `无法识别 ssh -W 目标：${JSON.stringify(value)}` };
+            add(normHost(h));
+          }
+          break;
+        }
+        if (SSH_FLAG_OPTIONS.has(ch)) {
+          options.push({ name: ch, value: null });
+          continue;
+        }
+        return { hosts, options, error: `不支持的 ssh 选项 -${ch}` };
+      }
+      i++;
+      continue;
+    }
+    add(sshDestinationHost(a));
+    break;
+  }
+  return { hosts, options, error: null };
+}
+
 /** Strictly parse curl targets (scheme-less URLs included) → [hosts, error]. */
 export function curlDestinations(args: string[]): [string[], string | null] {
   const hosts: string[] = [];
@@ -206,21 +333,9 @@ export function extractDestinationsStrict(argv: string[]): [string[], string | n
     }
   }
   if (prog === "ssh") {
-    const takesArg = new Set(["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-s", "-W", "-w"]);
-    let i = 0;
-    while (i < args.length) {
-      const a = args[i];
-      if (a === "--") {
-        i++;
-        continue;
-      }
-      if (a.startsWith("-")) {
-        i += takesArg.has(a) ? 2 : 1;
-        continue;
-      }
-      add(a.replace(/^.*@/, ""));
-      break;
-    }
+    const parsed = parseSshArgs(args);
+    if (parsed.error) return [[], parsed.error];
+    for (const h of parsed.hosts) add(h);
   } else if (prog === "mysql" || prog === "psql") {
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
@@ -251,30 +366,42 @@ export function validateArgv(cfg: any, argv: string[]): string | null {
   if (/[/\\:\x00]/.test(rawName)) return "argv[0] 只能是命令名（如 curl），不允许带路径/盘符";
   const prog = progKey(rawName);
   if (!allowed.has(prog)) return `命令 ${JSON.stringify(prog)} 不在白名单 ${JSON.stringify([...allowed].sort())} 内（解释器一律禁止）`;
-  const deniedFlags = new Set<string>((ex.denied_flags || []).map(String));
-  const deniedSubs = (ex.denied_substrings || []).map((s: unknown) => String(s).toLowerCase());
-  if (prog === "ssh") deniedSubs.push("proxyjump");
+  const deniedFlags = new Set<string>((Array.isArray(ex.denied_flags) ? ex.denied_flags : []).map(String));
+  const deniedSubs = (Array.isArray(ex.denied_substrings) ? ex.denied_substrings : []).map((s: unknown) => String(s).toLowerCase());
   const deniedShort = new Set<string>();
   for (const f of deniedFlags) {
     if (f.length === 2 && f.startsWith("-") && !f.startsWith("--")) deniedShort.add(f[1]);
+  }
+  if (prog === "ssh") {
+    const parsed = parseSshArgs(argv.slice(1));
+    if (parsed.error) return parsed.error;
+    for (const opt of parsed.options) {
+      const hard = SSH_HARD_DENIED_OPTION_CHARS.get(opt.name);
+      if (hard) return hard;
+      if (opt.name === "o" && opt.value !== null) {
+        for (const part of opt.value.split(/\r?\n/)) {
+          const keyword = sshOptionKeyword(part);
+          if (!keyword) return "ssh -o 缺少配置项名称";
+          if (!SSH_SAFE_OPTION_KEYWORDS.has(keyword)) {
+            return `ssh 配置项 ${JSON.stringify(keyword)} 不在允许列表内（可能改变目标主机或执行本地命令）`;
+          }
+        }
+      }
+    }
+    for (const s of SSH_HARD_DENIED_SUBSTRINGS) if (!deniedSubs.includes(s)) deniedSubs.push(s);
   }
   for (const a of argv.slice(1)) {
     if (a.includes("\x00")) return "参数含 NUL";
     if (prog === "curl" && a.startsWith("--")) {
       const head = a.split("=", 1)[0].toLowerCase();
-      if (CURL_DENIED_LONG.has(head) || head.startsWith("--proxy")) {
+      if (CURL_HARD_DENIED_LONG.has(head) || head.startsWith("--proxy")) {
         return `curl 选项 ${JSON.stringify(head)} 被禁止（会改变目标主机或跟随重定向）`;
       }
     }
     if (prog === "curl" && a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
-      const hit = [...new Set(a.slice(1).split("").filter((ch) => CURL_DENIED_SHORT.has(ch)))].sort();
+      const hardShorts = new Set([...CURL_HARD_DENIED_SHORT, ...deniedShort]);
+      const hit = [...new Set(curlShortOptionChars(a.slice(1)).filter((ch) => hardShorts.has(ch)))].sort();
       if (hit.length) return `curl 参数 ${JSON.stringify(a)} 含被禁止的短选项 ${JSON.stringify(hit)}（代理/跟随重定向）`;
-    }
-    if (prog === "ssh" && (a === "-J" || a === "--jump" || a.startsWith("-J") || a.startsWith("--jump"))) {
-      return "ssh 的跳板选项 -J/--jump 被禁止";
-    }
-    if (prog === "ssh" && (a === "-F" || a.startsWith("-F") || a.startsWith("--config"))) {
-      return "ssh 的 -F 配置文件选项被禁止（可能通过 ProxyCommand 绕过目标策略）";
     }
     if (prog === "mysql" || prog === "psql") {
       if (a.startsWith("--")) {
@@ -291,7 +418,8 @@ export function validateArgv(cfg: any, argv: string[]): string | null {
       if (deniedFlags.has(head)) return `参数 ${JSON.stringify(head)} 被禁止（会回显凭据）`;
     }
     if (a.startsWith("-") && !a.startsWith("--") && a.length > 2) {
-      const hit = [...new Set(a.slice(1).split("").filter((ch) => deniedShort.has(ch)))].sort();
+      const chars = prog === "curl" ? curlShortOptionChars(a.slice(1)) : a.slice(1).split("");
+      const hit = [...new Set(chars.filter((ch) => deniedShort.has(ch)))].sort();
       if (hit.length) return `参数 ${JSON.stringify(a)} 含被禁止的短选项 ${JSON.stringify(hit)}（会回显凭据）`;
     }
     const low = a.toLowerCase();

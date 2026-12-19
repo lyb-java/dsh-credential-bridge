@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { configPathValue } from "../shared/state";
+import { configPathValue, defaultBrokerConfig, isPathLike } from "../shared/state";
 
 export function whichCommand(prog: string): string | null {
   if (!prog) return null;
@@ -35,9 +35,20 @@ export function loadConfig(configPath: string): Record<string, any> {
   const abs = path.resolve(configPath);
   const rawText = fs.readFileSync(abs, "utf8");
   const cfg = JSON.parse(rawText);
-  for (const key of ["database", "index_file", "keepassxc_cli"]) {
+  for (const key of ["database", "index_file"]) {
     const resolved = configPathValue(cfg, key, abs);
     if (resolved) cfg[key] = resolved;
+  }
+  // A bare command name ("keepassxc-cli") is a PATH lookup, not a path
+  // relative to the config directory. Only path-like values are resolved.
+  if (typeof cfg.keepassxc_cli === "string" && cfg.keepassxc_cli.trim()) {
+    const rawCli = cfg.keepassxc_cli.trim();
+    if (isPathLike(rawCli)) {
+      const resolved = configPathValue(cfg, "keepassxc_cli", abs);
+      if (resolved) cfg.keepassxc_cli = resolved;
+    } else {
+      cfg.keepassxc_cli = rawCli;
+    }
   }
   const cli = cfg.keepassxc_cli;
   if (typeof cli === "string" && cli) {
@@ -52,43 +63,24 @@ export function loadConfig(configPath: string): Record<string, any> {
       if (found) cfg.keepassxc_cli = found;
     }
   }
-  cfg.host ??= "127.0.0.1";
-  cfg.port ??= 18765;
-  cfg.exec = {
-    allowed_commands: ["curl", "ssh", "mysql", "psql", "sqlcmd"],
-    denied_flags: [],
-    denied_substrings: [],
-    timeout_sec: 60,
-    ...(cfg.exec || {}),
+  // Missing sections inherit the same product defaults as the example
+  // template (strict policy, default deny lists) instead of a looser shadow
+  // default set. Code-level minimum denials in security.ts remain mandatory.
+  const defaults = defaultBrokerConfig();
+  cfg.host = typeof cfg.host === "string" && cfg.host.trim() ? cfg.host : defaults.host;
+  cfg.port ??= defaults.port;
+  const mergeSection = (key: string): Record<string, any> => {
+    const supplied = cfg[key];
+    const extra = supplied && typeof supplied === "object" && !Array.isArray(supplied) ? supplied : {};
+    return { ...structuredClone(defaults[key]), ...extra };
   };
-  cfg.ssh = {
-    ssh_add: "C:/Windows/System32/OpenSSH/ssh-add.exe",
-    ssh: "C:/Windows/System32/OpenSSH/ssh.exe",
-    lifetime_sec: 0,
-    ...(cfg.ssh || {}),
-  };
+  cfg.exec = mergeSection("exec");
+  cfg.ssh = mergeSection("ssh");
   cfg.command_overrides ??= {};
-  cfg.write = { enabled: true, ...(cfg.write || {}) };
-  cfg.security = {
-    idle_lock_minutes: 30,
-    auto_unlock: true,
-    require_hello: false,
-    lock_on_lock_screen: false,
-    lock_on_resume: false,
-    unlock_max_attempts: 5,
-    unlock_lockout_sec: 60,
-    ...(cfg.security || {}),
-  };
-  cfg.policy = {
-    host_enforcement: "off",
-    approve_unknown_hosts: false,
-    approval_mode: "tk",
-    approval_timeout_sec: 45,
-    entry_hosts: {},
-    default_allow_hosts: [],
-    ...(cfg.policy || {}),
-  };
-  cfg.http = { timeout_sec: 60, max_response_bytes: 2_000_000, ...(cfg.http || {}) };
+  cfg.write = mergeSection("write");
+  cfg.security = mergeSection("security");
+  cfg.policy = mergeSection("policy");
+  cfg.http = mergeSection("http");
   cfg._config_path = abs;
   return cfg;
 }

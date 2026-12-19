@@ -114,11 +114,39 @@ function requestOnce(
   body: Buffer | null,
   timeoutMs: number,
   limit: number,
+  signal?: AbortSignal,
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("请求已取消"));
+      return;
+    }
+    let settled = false;
     const lib = target.protocol === "https:" ? https : http;
     const reqHeaders: Record<string, string> = { ...headers };
     if (body) reqHeaders["Content-Length"] = String(body.length);
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const fail = (e: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(e);
+    };
+    const succeed = (r: HttpResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(r);
+    };
+    function onAbort(): void {
+      const err = new Error("请求已取消");
+      try {
+        req.destroy(err);
+      } catch {
+        /* ignore */
+      }
+      fail(err);
+    }
     const req = lib.request(
       {
         protocol: target.protocol,
@@ -137,11 +165,11 @@ function requestOnce(
         const chunks: Buffer[] = [];
         let total = 0;
         let truncated = false;
-        let done = false;
+        let finished = false;
         const finish = () => {
-          if (done) return;
-          done = true;
-          resolve({ status, headers: outHeaders, raw: Buffer.concat(chunks), truncated });
+          if (finished) return;
+          finished = true;
+          succeed({ status, headers: outHeaders, raw: Buffer.concat(chunks), truncated });
         };
         res.on("data", (d: Buffer) => {
           if (total + d.length > limit) {
@@ -157,18 +185,26 @@ function requestOnce(
           chunks.push(d);
         });
         res.on("end", finish);
-        res.on("close", finish);
+        res.on("aborted", () => {
+          if (truncated) finish();
+          else fail(new Error("HTTP 响应被中止（连接提前关闭）"));
+        });
+        res.on("close", () => {
+          if (!finished && !res.complete) {
+            if (truncated) finish();
+            else fail(new Error("HTTP 响应不完整（连接提前关闭）"));
+          }
+        });
         res.on("error", (e) => {
           if (truncated) finish();
-          else if (!done) {
-            done = true;
-            reject(e);
-          }
+          else fail(e);
         });
       },
     );
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     req.on("timeout", () => req.destroy(new Error("请求超时")));
-    req.on("error", (e) => reject(e));
+    req.on("error", (e) => fail(e));
     if (body) req.write(body);
     req.end();
   });
@@ -184,13 +220,15 @@ async function performHttp(opts: {
   timeoutMs: number;
   limit: number;
   follow: boolean;
+  signal?: AbortSignal;
 }): Promise<HttpResult> {
   let current = opts.url;
   let method = opts.method;
   let body = opts.body;
   let headers = { ...opts.headers };
   for (let redirects = 0; ; redirects++) {
-    const r = await requestOnce(current, method, headers, body, opts.timeoutMs, opts.limit);
+    if (opts.signal?.aborted) throw new Error("请求已取消");
+    const r = await requestOnce(current, method, headers, body, opts.timeoutMs, opts.limit, opts.signal);
     if (!opts.follow || ![301, 302, 303, 307, 308].includes(r.status)) return r;
     const location = r.headers.find(([k]) => k.toLowerCase() === "location")?.[1];
     if (!location) return r;
@@ -237,6 +275,13 @@ export function createBrokerServer(broker: Broker, shutdown?: () => void): http.
 
 async function handle(broker: Broker, req: http.IncomingMessage, res: http.ServerResponse, shutdown?: () => void): Promise<void> {
   const b = broker;
+  // A cancelled caller closes its socket; abort any broker-side credential /
+  // child-process / outbound-HTTP work owned by this request.
+  const requestAbort = new AbortController();
+  const signal = requestAbort.signal;
+  res.on("close", () => {
+    if (!res.writableEnded) requestAbort.abort();
+  });
   // ---- auth guard: no browser Origin, Host loopback, Bearer token
   if (req.headers.origin) {
     send(res, 403, { error: "拒绝来自浏览器的请求" });
@@ -392,9 +437,9 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
       }
       if (pathname === "/ssh-list") {
         try {
-          send(res, 200, await b.vault.sshList());
+          send(res, 200, await b.vault.sshList(signal));
         } catch (e) {
-          send(res, 500, { error: errorText(e) });
+          send(res, e instanceof VaultLockedError ? 423 : 500, { error: errorText(e) });
         }
         return;
       }
@@ -611,17 +656,30 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         send(res, 403, { error: why });
         return;
       }
+      const vaultRef = b.vault;
+      const epoch = vaultRef.epoch;
       for (const dest of destinations) {
-        const [allowed, why] = await b.authorizeHost(entry, dest, "exec", argv.join(" ").slice(0, 400));
+        const [allowed, why] = await b.authorizeHost(entry, dest, "exec", argv.join(" ").slice(0, 400), signal);
         if (!allowed) {
+          if (signal.aborted) return;
           b.audit({ action: "exec", entry, argv, blocked: why });
           send(res, 403, { error: why });
           return;
         }
       }
+      if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+        if (!signal.aborted) send(res, 423, { error: "凭证库在授权或执行前已锁定/换库" });
+        return;
+      }
       const timeout = Math.floor(Number(b.cfg?.exec?.timeout_sec ?? 60) || 60);
       try {
-        const r = await b.vault.runWithSecret(entry, argv, useStdin, timeout);
+        const r = await vaultRef.runWithSecret(entry, argv, useStdin, timeout, signal);
+        if (signal.aborted) return;
+        if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+          b.audit({ action: "exec", entry, argv, error: "凭证库在执行期间已锁定/换库，结果已丢弃" });
+          send(res, 423, { error: "凭证库在执行期间已锁定/换库，结果已丢弃" });
+          return;
+        }
         const out = redactAll(r.stdout, r.sensitive);
         const err = redactAll(r.stderr, r.sensitive);
         b.audit({ action: "exec", entry, argv, rc: r.rc, out_len: out.length, err_len: err.length });
@@ -662,26 +720,44 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         send(res, 400, { error: "URL 解析不出主机" });
         return;
       }
-      const [allowed, why] = await b.authorizeHost(entry, host, "http", `${method} ${url}`);
+      const [allowed, why] = await b.authorizeHost(entry, host, "http", `${method} ${url}`, signal);
       if (!allowed) {
+        if (signal.aborted) return;
         b.audit({ action: "http", entry, method, host, blocked: why });
         send(res, 403, { error: why });
         return;
       }
+      const vaultRef = b.vault;
+      const epoch = vaultRef.epoch;
+      if (vaultRef.isLocked()) {
+        send(res, 423, { error: "凭证库已锁定：请在 DSH 侧栏「凭证桥」面板解锁（或运行 kp unlock）" });
+        return;
+      }
       let secret: string;
       try {
-        secret = await b.vault.secret(entry);
+        secret = await vaultRef.secret(entry, signal);
       } catch (e) {
+        if (signal.aborted) return;
         if (e instanceof NotFoundError) send(res, 404, { error: `条目不存在或无密码字段: ${errorText(e)}` });
         else if (e instanceof VaultLockedError) send(res, 423, { error: errorText(e) });
         else send(res, 500, { error: errorText(e) });
         return;
       }
+      if (signal.aborted) return;
+      if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+        send(res, 423, { error: "凭证库已锁定" });
+        return;
+      }
       let username = "";
       try {
-        username = String((await b.vault.findItem(entry))?.username || "");
+        username = String((await vaultRef.findItem(entry))?.username || "");
       } catch {
         username = "";
+      }
+      if (signal.aborted) return;
+      if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+        send(res, 423, { error: "凭证库已锁定" });
+        return;
       }
       const sensitive = [secret];
       const headers: Record<string, string> = {};
@@ -725,6 +801,10 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
       timeoutSec = Math.max(1, Math.min(timeoutSec, 300));
       const limit = Math.floor(Number(hcfg.max_response_bytes ?? 2_000_000) || 2_000_000);
       const follow = Boolean(body.follow_redirects);
+      const op = vaultRef.beginOperation();
+      const forwardAbort = () => op.abort();
+      if (signal.aborted) op.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
       try {
         const result = await performHttp({
           url: new URL(url),
@@ -734,7 +814,14 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
           timeoutMs: timeoutSec * 1000,
           limit,
           follow,
+          signal: op.signal,
         });
+        if (signal.aborted) return;
+        if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+          b.audit({ action: "http", entry, method, host, error: "凭证库已锁定（请求已中止）" });
+          send(res, 423, { error: "凭证库已锁定" });
+          return;
+        }
         let ctype = "";
         for (const [k, v] of result.headers) if (k.toLowerCase() === "content-type") ctype = v;
         const m = /charset=([\w-]+)/i.exec(ctype);
@@ -759,8 +846,17 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
           truncated: result.truncated,
         });
       } catch (e) {
+        if (signal.aborted) return;
+        if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+          b.audit({ action: "http", entry, method, host, error: "凭证库已锁定（请求已中止）" });
+          send(res, 423, { error: "凭证库已锁定" });
+          return;
+        }
         b.audit({ action: "http", entry, method, host, error: errorText(e) });
         send(res, 502, { error: `请求失败: ${errorText(e)}` });
+      } finally {
+        signal.removeEventListener("abort", forwardAbort);
+        vaultRef.endOperation(op);
       }
       return;
     }
@@ -837,22 +933,26 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         return;
       }
       try {
-        const result = await b.vault.sshLoad(entry, att);
+        const result = await b.vault.sshLoad(entry, att, signal);
+        if (signal.aborted) return;
         b.audit({ action: "ssh-load", entry, attachment: result.attachment, total: result.total });
         send(res, 200, result);
       } catch (e) {
+        if (signal.aborted) return;
         b.audit({ action: "ssh-load", entry, error: errorText(e) });
-        send(res, e instanceof NotFoundError ? 404 : 500, { error: errorText(e) });
+        send(res, e instanceof NotFoundError ? 404 : e instanceof VaultLockedError ? 423 : 500, { error: errorText(e) });
       }
       return;
     }
     if (pathname === "/ssh-clear") {
       try {
-        const result = await b.vault.sshClear();
+        const result = await b.vault.sshClear(signal);
+        if (signal.aborted) return;
         b.audit({ action: "ssh-clear", rc: result.rc });
         send(res, 200, result);
       } catch (e) {
-        send(res, 500, { error: errorText(e) });
+        if (signal.aborted) return;
+        send(res, e instanceof VaultLockedError ? 423 : 500, { error: errorText(e) });
       }
       return;
     }

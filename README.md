@@ -17,7 +17,7 @@ A native DSH plugin plus a **bundled Node/TypeScript broker**. The broker unlock
 Giving an agent the password file gives it all passwords. A local broker changes the question from “can the model read the vault?” to “what can the model *use* the vault for, within policy and with an audit trail?”
 
 - **Use, never read**: `cred_http` lets the broker place the password in auth headers; `cred_exec` substitutes `{secret}` into child argv or stdin; returned stdout/stderr/headers/body are redacted for the raw password, URL encodings, hex, base64, JSON escaping and Basic headers. No tool returns a password.
-- **Only a human unlocks**: the master password is entered only in the DSH panel password field — never in chat, slash-command text, tool arguments or session logs. Unlocking, locking, remembering/forgetting, approvals and vault-path changes are UI-only.
+- **Only a human unlocks**: AI tools, slash commands and conversation text never accept the master password. Unlocking happens only in the human-operated DSH panel password field or locally via `kp unlock`; locking, remembering/forgetting, approvals and vault-path changes are not AI tools and the agent cannot authorize itself.
 - **Policy is enforced in the broker**: destination host allowlists, unknown-host approvals (timeout denies), idle auto-lock, lock-screen/resume auto-lock and failed-unlock lockout.
 - **Verifiable audit**: JSON Lines with `seq / prev / hash`; `audit verify` reports `first_bad` and still verifies hash chains written by the 0.3.x Python broker (preserving numeric lexemes such as `30.0`).
 - **Open-source hygiene**: no vaults, SSH keys, runtime token, `master.dpapi`, audit log or personal `config.json` are committed or packed. See [`scripts/secret-scan.mjs`](scripts/secret-scan.mjs) and [THREAT_MODEL.md](THREAT_MODEL.md) ([中文](THREAT_MODEL.zh-CN.md)).
@@ -30,7 +30,7 @@ Giving an agent the password file gives it all passwords. A local broker changes
 | **Credentials** | Searchable metadata list with copy-username feedback, allowed hosts, last used / use count, and TOTP codes with a countdown ring when configured. |
 | **Policy** | Visual form: host allowlist off/enforce, unknown-host approvals, approval surface (DSH card / desktop dialog), idle auto-lock (default 30 min, 0=off), lock-screen and resume auto-lock, per-entry host tags. Saves atomically with `.bak` and hot-reloads without losing the unlocked state. The vault path is intentionally edited from Overview instead. |
 | **Audit** | Action/entry filters, relative and absolute time hints, load more, and hash-chain verification with timestamp. |
-| **Approvals** | Pending requests, allow once / until lock / deny, revocable until-lock grants, and decided history. The global overlay handles approvals on any DSH page (Esc denies, focus on the card, never on Allow; timeout or lock auto-denies). |
+| **Approvals** | Pending requests, allow once / until lock / deny, revocable until-lock grants, and decided history. The global overlay handles approvals on any DSH page: Escape denies only while focus is inside the card (it never hijacks Escape elsewhere in DSH); focus starts on the card, never on Allow; timeout, lock or vault switch auto-denies. |
 | **Diagnostics** | Broker runtime status, lock state and entry count, vault file, DPAPI remembered state and audit-chain checks. It deliberately does not display launcher script, Python or token paths. Confirmed “Restart broker” re-reads config and auto-unlocks from DPAPI when available. |
 
 The sidebar key icon carries a status dot: green=unlocked, amber=locked, red=pending approval, grey=offline.
@@ -58,7 +58,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 
 ## Requirements
 
-- DeepSeek Harness with bundle support (`>=0.3.0-rc.2 <0.4.0`).
+- DeepSeek Harness with bundle support (`engines.dsh`: `>=0.3.0-rc.2 <0.4.0-0`).
 - Node.js 22+ (DSH desktop carries its Electron/Node runtime; build/dev uses pnpm 11).
 - KeePassXC CLI 2.7+ on `PATH`, or an absolute path in config `keepassxc_cli`.
 - **No Python required.**
@@ -89,14 +89,14 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 
 ### Configuration reference
 
-User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory can be overridden with plugin `stateDir` or `KP_STATE_DIR`). `broker/config.example.json` is a template; do not keep runtime config inside the repo or installed package. First-run migration automatically looks at legacy `<package>/broker/config.json`, old pnpm virtual-store `dsh-credential-bridge@0.3.x` package configs in the profile, and `KP_BROKER_DIR`/legacy `brokerDir` configs; relative `database`/`index_file`/path-like `keepassxc_cli` values are frozen to absolute paths against the OLD config directory and `paths_root` is dropped. A legacy plugin-row `database` override is migrated once into the new config (a marker then stops it overriding later panel edits). If you kept the old config elsewhere, copy it to `%LOCALAPPDATA%\kp-broker\config.json` and prefer absolute paths before starting.
+User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory can be overridden with plugin `stateDir` or `KP_STATE_DIR`). `broker/config.example.json` is a template; do not keep runtime config inside the repo or installed package. First-run migration automatically looks at legacy `<package>/broker/config.json`, old pnpm virtual-store `dsh-credential-bridge@0.3.x` package configs in the profile, and `KP_BROKER_DIR`/legacy `brokerDir` configs; relative `database`/`index_file`/path-like `keepassxc_cli` values are frozen to absolute paths against the OLD config directory and `paths_root` is dropped. A legacy plugin-row `database` override is migrated once into the new config (a marker then stops it overriding later panel edits). Migration can only read a legacy config that is still on disk: if the package manager already pruned every old package directory and there is no backup, automatic recovery is impossible — restore `config.json` from backup or rebuild paths/policy in the panel. If you kept the old config elsewhere, copy it to `%LOCALAPPDATA%\kp-broker\config.json` and prefer absolute paths before starting.
 
 - `database` — KeePassXC vault. Prefer **Overview → Change path** (validates `.kdbx/.kdb4`, existence and non-empty). The sample default `~/.kp-bridge/vault.kdbx` is a placeholder.
 - `keepassxc_cli` — `keepassxc-cli` on `PATH` or an absolute path.
 - `index_file`, `host`, `port` — optional.
 - Runtime state in the same directory: `token`, `master.dpapi`, `audit.log`, `broker.log`; none are committed or packed.
 - Relative paths resolve against the config directory; `paths_root` or `KP_WORKSPACE_ROOT` changes the base.
-- Environment fallbacks: `KP_BROKER_CONFIG`, `KP_STATE_DIR`, `KP_PORT`, `KP_HOST`. `KP_BROKER_DIR` is only used to locate a legacy config during migration.
+- Environment fallbacks: `KP_BROKER_CONFIG`, `KP_STATE_DIR`, `KP_PORT`, `KP_HOST` (read by both the Host client and the broker process; CLI `--port` wins over `KP_PORT`). `KP_BROKER_DIR` is only used to locate a legacy config during migration.
 - Upgrade compatibility: if a pre-0.4 Python broker still owns the port after the plugin updates, the Host detects the old version and Overview shows a “Restart broker” hint. Click **Diagnostics → Restart broker** to switch to the native Node engine; do not edit policy or vault path until then (the old process would write the old config). Passive auto-unlock (DPAPI/Windows Hello) now runs after the HTTP listener starts, so startup probes do not kill a broker waiting for Hello.
 
 The template enables strict host allowlisting, DSH approvals for unknown hosts, 30-minute idle lock and lock-screen/resume auto-lock.
@@ -163,7 +163,7 @@ Every call requires `Authorization: Bearer <token>` from the state directory; re
 
 ## Configuration fields
 
-- `exec`: command allowlist, denied flags/substrings, timeout. `-v`, `--trace`, `--libcurl`, `-K`, `-E`, `ProxyCommand` etc. are denied by default. Independently of config, curl proxy/redirect/target-rewrite options and ssh `-J/--jump` are always denied and `argv[0]` paths are rejected; mysql/psql/sqlcmd default hosts, DSN hosts and config-redirect options are checked too.
+- `exec`: command allowlist, extra denied flags/substrings, timeout. Missing deny lists inherit the template (`-v`, `--trace`, `--libcurl`, `-K`, `-E`, `ProxyCommand`, ...). Config-independent minimum denials: curl `-K/--config`, proxy/redirect/target-rewrite/SOCKS/unix-socket options (short-option scanning stops at the first value-taking option, so an attached value like `-dK` is not a false positive); ssh `-J/-F/-D/-L/-R` are hard-denied, `-o` only allows a small safe allow-list (`PKCS11Provider`, `SecurityKeyProvider`, `ProxyCommand/ProxyJump/LocalCommand/HostName/...Forward` and every other unknown keyword fail closed), with `-B/-b/-W/-o/-p/-s` parsed against the exact OpenSSH option table so bind addresses or option values can never be mistaken for the destination; `argv[0]` paths are rejected; mysql/psql/sqlcmd default hosts, DSN hosts and config-redirect options are checked too.
 - `security`: `idle_lock_minutes` (default 30; 0=off), `auto_unlock`, `require_hello` (optional Windows Hello), `lock_on_lock_screen`, `lock_on_resume`, failed-unlock threshold and lockout seconds.
 - `policy`: `host_enforcement` (`off`/`enforce`), `approve_unknown_hosts`, `approval_mode` (`dsh`/`tk`), `approval_timeout_sec` (5–600), `entry_hosts`, `default_allow_hosts`.
 - `http`: timeout and max response bytes.
@@ -177,13 +177,15 @@ Saving policy or vault path refreshes `config.json.bak`; it may contain private 
 ```bash
 pnpm typecheck          # tsc --noEmit
 pnpm build              # esbuild: lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
-pnpm test:host          # Host route contract + Config schema + tool smoke
+pnpm test:host          # Host routes + Config schema + runtime + tool contract/smoke
 pnpm secret-scan        # vaults, keys, tokens, personal paths, legacy Python artifacts
-pnpm test:broker        # Node unit tests + Windows/KeePassXC integration (temp vault/port)
+pnpm test:broker        # pure unit tests + Windows/KeePassXC integration (temp vault/port)
 pnpm test               # everything (Windows integration auto-skips on Linux)
 ```
 
 `tests/broker.test.mjs` covers list/redaction, host policy, HTTP capability and redirect limits, TOTP errors, the Node CLI, audit hash verification (including legacy Python float spelling and tamper localization), approvals/grants/history, idle/session locks, policy save/hot reload, lock/unlock, DPAPI remember/auto-unlock/forget, lockout, XML export metadata parsing and **vault-path switching (lock, DPAPI clear, backup, invalid-path rejection)**. All tests use a throwaway vault, temp state directory and temp loopback ports; never the real vault or port 18765.
+
+`tests/broker-unit.test.mjs` holds pure tests that need no KeePassXC (config defaults and `keepassxc_cli` resolution, SSH option parsing, policy/approval generations, lock cancellation of in-flight work, config reload/rollback, request guard, truncated responses and AbortSignal, pack gate) and runs on Linux CI too; `tests/tool-contract.test.mjs` verifies all six DSH tools forward `exec.signal`. `tests/broker.test.mjs` stays the Windows+KeePassXC integration suite.
 
 CI runs type/build/unit/secret-scan/pack-check on Ubuntu, and the full broker integration suite on Windows with KeePassXC installed.
 

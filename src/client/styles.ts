@@ -36,6 +36,7 @@ export const CSS = `
 .kpb-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dsw-alias-state-idle-primary); }
 .kpb-dot.ok { background: var(--dsw-alias-state-success-primary); }
 .kpb-dot.locked { background: var(--dsw-alias-state-warn-primary); }
+.kpb-dot.warn { background: var(--dsw-alias-state-warn-primary); }
 .kpb-dot.bad { background: var(--dsw-alias-state-error-primary); }
 
 .kpb-btn {

@@ -85,6 +85,13 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
     headers["Content-Length"] = String(body.length);
   }
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (message: string, code: number) => {
+      if (settled) return;
+      settled = true;
+      process.stderr.write(message);
+      reject(new ExitError(code));
+    };
     const req = http.request(
       {
         hostname: url.hostname,
@@ -98,6 +105,8 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
         const chunks: Buffer[] = [];
         res.on("data", (d: Buffer) => chunks.push(d));
         res.on("end", () => {
+          if (settled) return;
+          settled = true;
           const text = Buffer.concat(chunks).toString("utf8");
           let obj: any;
           try {
@@ -113,12 +122,23 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
           }
           resolve(obj);
         });
+        // Broker killed / connection dropped mid-body: settle cleanly instead
+        // of leaving the CLI hanging forever.
+        const incomplete = (message: string) => fail("错误: " + message + "\n", 1);
+        res.on("aborted", () => incomplete("broker 响应被中止（连接提前关闭）"));
+        res.on("error", (e: Error) => incomplete("broker 响应中断：" + String(e?.message || e)));
+        res.on("close", () => {
+          if (!res.complete) incomplete("broker 响应不完整（连接提前关闭）");
+        });
       },
     );
     req.on("timeout", () => req.destroy(new Error("请求超时")));
     req.on("error", (e: any) => {
-      process.stderr.write(`连不上 broker（${url.origin}）：${e?.message || e}\n先启动 broker（DSH 侧栏「凭证桥」面板，或 node lib/broker.js）\n`);
-      reject(new ExitError(2));
+      if (settled) return;
+      fail(
+        `连不上 broker（${url.origin}）：${e?.message || e}\n先启动 broker（DSH 侧栏「凭证桥」面板，或 node lib/broker.js）\n`,
+        2,
+      );
     });
     if (body) req.write(body);
     req.end();
