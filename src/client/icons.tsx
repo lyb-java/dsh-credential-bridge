@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { api } from "./api";
+import { subscribeStatus } from "./status";
 
 interface IconProps {
   size?: number;
@@ -99,35 +99,22 @@ export function PanelIcon(props: { size?: number; active?: boolean } = {}) {
   const size = typeof props.size === "number" ? props.size : 18;
   const [state, setState] = useState<"unknown" | "offline" | "locked" | "unlocked">("unknown");
   const [pending, setPending] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      if (document.visibilityState === "hidden") return;
-      const r = await api("status");
-      if (!alive) return;
-      if (r && r.ok !== false && r.online) {
-        setState(r.health?.locked === true ? "locked" : "unlocked");
-        setPending(Number(r.pendingApprovals) > 0);
-      } else if (r && r.ok !== false) {
-        setState("offline");
-        setPending(false);
-      } else {
-        setState("unknown");
-        setPending(false);
-      }
-    };
-    void tick();
-    const id = window.setInterval(() => void tick(), 6000);
-    const onVis = () => {
-      if (document.visibilityState === "visible") void tick();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, []);
+  useEffect(
+    () =>
+      subscribeStatus((r) => {
+        if (r && r.online) {
+          setState(r.health?.locked === true ? "locked" : "unlocked");
+          setPending(Number(r.pendingApprovals) > 0);
+        } else if (r) {
+          setState("offline");
+          setPending(false);
+        } else {
+          setState("unknown");
+          setPending(false);
+        }
+      }),
+    [],
+  );
   const dotColor = pending
     ? "var(--dsw-alias-state-error-primary)"
     : state === "locked"

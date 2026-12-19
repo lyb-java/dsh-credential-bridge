@@ -6,6 +6,7 @@ import { CopyButton, ErrorDetails, ProgressRing, Skeleton, Spinner, useNow } fro
 import type { TabProps } from "./OverviewTab";
 
 const AUTO_TOTP_LIMIT = 24;
+const PAGE_SIZE = 50;
 
 function TotpCell({ entry, auto, lang }: { entry: string; auto: boolean; lang: "zh" | "en" }) {
   const t = STRINGS[lang];
@@ -101,6 +102,7 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
   const [items, setItems] = useState<CredentialEntry[] | null>(null);
   const [count, setCount] = useState(0);
   const [truncated, setTruncated] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqId = useRef(0);
@@ -130,6 +132,7 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
       setItems(r.items as CredentialEntry[]);
       setCount(Number(r.count) || r.items.length);
       setTruncated(r.truncated === true);
+      setVisibleCount(PAGE_SIZE);
       setError(null);
     } else {
       setError(r.error || t.defaultErr);
@@ -139,6 +142,7 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
   useEffect(() => {
     if (!unlocked) {
       setItems(null);
+      setVisibleCount(PAGE_SIZE);
       setError(null);
       return;
     }
@@ -170,6 +174,10 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
       </div>
     );
   }
+
+  const allItems = items || [];
+  const shownItems = allItems.slice(0, visibleCount);
+  const hasMore = allItems.length > shownItems.length;
 
   return (
     <div className="kpb-card">
@@ -215,7 +223,7 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
         <div className="kpb-empty">{t.noEntries}</div>
       ) : (
         <div className="kpb-entries" aria-busy={loading}>
-          {(items || []).map((it, idx) => {
+          {shownItems.map((it, idx) => {
             const used = it.last_used ? fmtRelative(it.last_used, lang) : t.neverUsed;
             const hosts = it.allowed_hosts || [];
             const urlHost = (() => {
@@ -274,6 +282,22 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
               </div>
             );
           })}
+          {allItems.length > PAGE_SIZE && (
+            <div className="kpb-list-footer">
+              <span className="kpb-hint">
+                {fmt(t.entriesShowing, { shown: shownItems.length, total: allItems.length })}
+              </span>
+              {hasMore && (
+                <button
+                  type="button"
+                  className="kpb-btn small"
+                  onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
+                >
+                  {t.entriesShowMore}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

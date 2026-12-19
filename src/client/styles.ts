@@ -255,14 +255,14 @@ export const CSS = `
 .kpb-select.small { width: auto; padding: 5px 8px; font-size: 12px; }
 .kpb-toggle {
   position: relative; flex: none; width: 38px; height: 22px; border-radius: 999px; padding: 0;
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
   cursor: pointer; transition: background-color .15s ease, border-color .15s ease;
 }
 .kpb-toggle-knob {
   position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary); transition: transform .15s ease, background-color .15s ease;
+  background: var(--dsw-alias-label-secondary); transition: transform .15s ease, background-color .15s ease;
 }
-.kpb-toggle.on { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.kpb-toggle.on { background: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .kpb-toggle.on .kpb-toggle-knob { transform: translateX(16px); background: var(--dsw-alias-label-primary); }
 .kpb-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .kpb-toggle:disabled { opacity: .5; cursor: default; }

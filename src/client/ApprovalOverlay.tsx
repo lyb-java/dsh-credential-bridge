@@ -68,6 +68,7 @@ export function ApprovalOverlay() {
   busyRef.current = busy;
   const seenIds = useRef<Set<string>>(new Set());
   const alive = useRef(true);
+  const inFlight = useRef(false);
 
   const applyResponse = useCallback((r: any) => {
     if (r && r.ok && Array.isArray(r.items)) {
@@ -88,17 +89,20 @@ export function ApprovalOverlay() {
   }, []);
 
   const poll = useCallback(async () => {
-    const r = await api("approvals");
-    if (alive.current) applyResponse(r);
+    // Never stack overlapping polls: a slow broker must not build up a queue.
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const r = await api("approvals");
+      if (alive.current) applyResponse(r);
+    } finally {
+      inFlight.current = false;
+    }
   }, [applyResponse]);
 
   useEffect(() => {
     alive.current = true;
     void poll();
-    const tick = () => {
-      if (document.visibilityState === "visible") void poll();
-    };
-    const id = window.setInterval(tick, 1200);
     const onVis = () => {
       const isVisible = document.visibilityState === "visible";
       setVisible(isVisible);
@@ -107,10 +111,16 @@ export function ApprovalOverlay() {
     document.addEventListener("visibilitychange", onVis);
     return () => {
       alive.current = false;
-      window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [poll]);
+
+  // Adaptive cadence: fast while a card is waiting, slow (and cheap) while idle.
+  useEffect(() => {
+    if (!visible) return;
+    const id = window.setInterval(() => void poll(), items.length > 0 ? 1000 : 4000);
+    return () => window.clearInterval(id);
+  }, [visible, items.length, poll]);
 
   const now = useNow(250, items.length > 0);
   const currentId = items[0]?.id ?? null;

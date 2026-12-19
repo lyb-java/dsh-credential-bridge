@@ -10,7 +10,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.2.1` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` is a security hardening release; see [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.2.2` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.2.2` is a UI/polling polish release. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -196,7 +196,7 @@ CI runs plugin/type/tests/secret scan on Ubuntu, and the Windows broker suite on
 - **Not a general password manager UI**: no vault editing from the DSH panel. Broker write/SSH endpoints exist for compatibility; they are not exposed as model tools.
 - **No browser autofill or automatic web login.** `cred_http` handles API auth; web login with SMS/QR/CAPTCHA remains a human step. This is a deliberately separate future project.
 - **Redaction is a policy boundary, not a proof.** The broker only allows whitelisted commands/targets and returns redacted output, but an agent that can run arbitrary code with access to the broker's token file is outside the threat model. See [THREAT_MODEL.md](THREAT_MODEL.md).
-- **Approvals are polled** (1.2s card / 2s panel, paused while the page is hidden); there is no SSE. If no DSH page is open, pending approvals auto-deny at timeout.
+- **Approvals are polled** (overlay: 4s idle / 1s while a card is waiting; approvals tab: 2s while open; paused while the page is hidden); there is no SSE. If no DSH page is open, pending approvals auto-deny at timeout.
 - **TOTP codes enter model context when `cred_totp` is called** (short-lived); the panel displays codes locally for the human user.
 - **Audit hash chain is tamper-evident, not external notarization**: someone with write access to both the log and broker code can rewrite the whole chain. Verification catches edits/truncations that don't recompute the chain.
 - **Same-user process isolation is out of scope**: DPAPI and the token file protect against other Windows users/offline disk reads; a same-user process can read the token file and memory, or attach a debugger. Full isolation needs a separate OS account/VM. See [SECURITY.md](SECURITY.md).

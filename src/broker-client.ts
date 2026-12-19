@@ -263,12 +263,17 @@ export class BrokerClient {
     let grants: any[] = [];
     let pendingApprovals = 0;
     if (online) {
-      const pr = await this.call("GET", "/policy", undefined, 4000);
+      // Ask the broker for policy + pending approvals in parallel: the panel
+      // polls status every few seconds, so three sequential round-trips per
+      // poll would add needless latency and load.
+      const [pr, ap] = await Promise.all([
+        this.call("GET", "/policy", undefined, 4000),
+        this.call("GET", "/approvals", undefined, 4000),
+      ]);
       if (pr.status === 200 && pr.json?.ok) {
         policy = policyFromBroker(pr.json);
         if (Array.isArray(pr.json.grants)) grants = pr.json.grants;
       }
-      const ap = await this.call("GET", "/approvals", undefined, 4000);
       if (ap.status === 200 && ap.json && Array.isArray(ap.json.items)) {
         pendingApprovals = ap.json.items.length;
         if (Array.isArray(ap.json.grants)) grants = ap.json.grants;

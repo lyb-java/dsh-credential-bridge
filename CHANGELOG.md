@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] — 2026-12-19
+
+Runtime and UI polish after a live review on DSH 0.3.0-rc.2. No broker protocol or package-name changes.
+
+### Fixed
+
+- **Policy switches were visually ambiguous in themes whose brand/label tokens are both light**: with the live dark theme, `--dsw-alias-brand-primary` and `--dsw-alias-label-primary` both resolve to `#f9fafb`, so an ON switch rendered a white track with an invisible white knob while the OFF knob used the cyan `label-tertiary`. ON now uses the success accent with a contrasting knob; OFF uses a subtle track and the secondary label.
+
+### Changed
+
+- **Approval overlay polling is adaptive**: 4 s while idle, 1 s while a card is waiting, paused while the page is hidden; polls never overlap (in-flight guard). Previously a frame-wide `/approvals` request every 1.2 s ran continuously.
+- **Panel status polling is shared**: the sidebar status icon (6 s timer) and the workbench (4 s timer) now subscribe to one store — one 4 s timer and one in-flight request instead of two independent polls.
+- **Panel status polling**: `/policy` and `/approvals` are now fetched from the broker in parallel alongside `/health`, instead of sequentially — a slow broker no longer triples status latency (worst case drops from ~12 s to ~4 s).
+- **Credentials tab renders in pages of 50** with a "Show more" footer (`Showing 50 of N entries`) instead of mounting every entry at once (163 in the live vault). Search, copy, host tags and TOTP cells behave as before.
+
 ## [0.2.1] — 2026-12-18
 
 Security hardening after an independent review of 0.2.0. **Upgrade strongly recommended.** No protocol or package-name changes.

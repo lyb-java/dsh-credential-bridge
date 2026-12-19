@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.2.1`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.2.2`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.2.2` 是界面与轮询优化版，见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -194,7 +194,7 @@ CI 在 Ubuntu 跑插件/类型/测试/secret scan；Windows 安装 KeePassXC 后
 - **不是通用密码库管理界面**：DSH 面板不编辑条目；broker 的写入/SSH 端点保留给兼容用途，不作为模型工具暴露。
 - **不含浏览器自动填充/网页自动登录**：`cred_http` 解决 API 鉴权；带短信/扫码/验证码的网页登录仍需人。这是有意留作下一项目。
 - **脱敏是策略边界，不是数学证明**：broker 只放行白名单命令/目标并脱敏返回；若 agent 能运行任意代码并读取 broker 的 token 文件，已超出威胁模型。详见 [THREAT_MODEL.md](THREAT_MODEL.md)。
-- **审批靠轮询**（卡片 1.2s / 面板 2s，页面隐藏时暂停），没有 SSE；没有打开 DSH 页面时未知主机审批会在超时后自动拒绝。
+- **审批靠轮询**（审批卡：空闲 4s、有待审批时 1s；审批页签打开时 2s；页面隐藏时暂停），没有 SSE；没有打开 DSH 页面时未知主机审批会在超时后自动拒绝。
 - **`cred_totp` 的验证码会进入模型上下文**（短时有效）；面板里的验证码只显示给本机用户。
 - **审计哈希链是防篡改可检测，不是外部公证**：同时能改日志与 broker 代码的人可以重写整条链；verify 能发现未重算链的改动/截断。
 - **同用户进程隔离不在范围**：DPAPI 与 token 文件挡其他 Windows 用户/离线拷盘；同用户进程可读 token 文件与内存、可调试。强隔离需另开系统账户或虚拟机。详见 [SECURITY.md](SECURITY.md)。

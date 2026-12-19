@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type BridgeStatus } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import type { BridgeStatus } from "./api";
+import { getStatusSnapshot, refreshStatus, subscribeStatus } from "./status";
 import { STRINGS, useLang } from "./i18n";
 import { CSS } from "./styles";
 import { KeyGlyph, RefreshGlyph } from "./icons";
@@ -17,43 +18,21 @@ const TAB_ORDER: TabId[] = ["overview", "credentials", "policy", "audit", "appro
 export function BridgePage() {
   const lang = useLang();
   const t = STRINGS[lang];
-  const [status, setStatus] = useState<BridgeStatus | null>(null);
+  const [status, setStatus] = useState<BridgeStatus | null>(() => getStatusSnapshot());
   const [statusError, setStatusError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabId>("overview");
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const alive = useRef(true);
+  const refresh = useCallback(async () => await refreshStatus(), []);
 
-  const refresh = useCallback(async () => {
-    const s = await api("status");
-    if (!alive.current) return s;
-    if (s && s.ok === true) {
-      setStatus(s as BridgeStatus);
-      setStatusError(null);
-    } else {
-      // Keep the last good snapshot; a transient poll failure must not flicker to "offline".
-      setStatusError(s?.error || "status request failed");
-    }
-    return s as BridgeStatus;
-  }, []);
-
-  useEffect(() => {
-    alive.current = true;
-    void refresh();
-    const tick = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    const id = window.setInterval(tick, 4000);
-    const onVis = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      alive.current = false;
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [refresh]);
+  useEffect(
+    () =>
+      subscribeStatus((s, err) => {
+        setStatus(s);
+        setStatusError(err);
+      }),
+    [],
+  );
 
   const onToast = useCallback((kind: "ok" | "error", text: string) => {
     setToast({ id: Date.now() + Math.floor(Math.random() * 1000), kind, text });
