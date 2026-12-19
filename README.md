@@ -10,7 +10,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.2.2` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.2.2` is a UI/polling polish release. See [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.2.3` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.2.2`/`0.2.3` are UI/polling polish releases. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 

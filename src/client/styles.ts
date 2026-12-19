@@ -263,7 +263,8 @@ export const CSS = `
   background: var(--dsw-alias-label-secondary); transition: transform .15s ease, background-color .15s ease;
 }
 .kpb-toggle.on { background: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.kpb-toggle.on .kpb-toggle-knob { transform: translateX(16px); background: var(--dsw-alias-label-primary); }
+/* Explicit dark knob: label-primary is white-on-green (2.2:1) in the live theme. */
+.kpb-toggle.on .kpb-toggle-knob { transform: translateX(16px); background: #0b1220; }
 .kpb-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .kpb-toggle:disabled { opacity: .5; cursor: default; }
 .kpb-entryhost-editor {

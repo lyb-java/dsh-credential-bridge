@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.2.2`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.2.2` 是界面与轮询优化版，见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.2.3`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.2.2`/`0.2.3` 是界面与轮询优化版，见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 

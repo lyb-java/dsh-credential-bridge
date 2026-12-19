@@ -101,8 +101,12 @@ export function PanelIcon(props: { size?: number; active?: boolean } = {}) {
   const [pending, setPending] = useState(false);
   useEffect(
     () =>
-      subscribeStatus((r) => {
-        if (r && r.online) {
+      subscribeStatus((r, err) => {
+        if (err) {
+          // A failed status request must not leave a stale green "unlocked" dot.
+          setState("unknown");
+          setPending(false);
+        } else if (r && r.online) {
           setState(r.health?.locked === true ? "locked" : "unlocked");
           setPending(Number(r.pendingApprovals) > 0);
         } else if (r) {
