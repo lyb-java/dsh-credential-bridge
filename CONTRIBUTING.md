@@ -6,7 +6,7 @@ Thanks for helping improve `dsh-credential-bridge`.
 
 1. **Never commit secrets or secret-bearing files.** No real or synthetic vault files, SSH keys, tokens, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, or `config.json`. Tests must use throwaway vaults in temp directories (see `tests/broker.test.mjs`). Run `pnpm secret-scan` and inspect `git status --short` / `git diff --cached --stat` before every commit.
 2. **Keep the core invariant**: no model-facing tool returns a master password, entry password, SSH private key or TOTP seed. Unlock/lock/remember/forget and approval decisions must remain UI-only (not tools, not slash-command arguments). If a change touches these boundaries, explain the threat-model impact in the PR and update `THREAT_MODEL.md`.
-3. **Broker policy must be enforced in the broker**, not only hidden in the UI. The DSH Host is a forwarding layer; clients such as `lib/kp.js` (and the legacy `kp.py` HTTP client) are outside it.
+3. **Broker policy must be enforced in the broker**, not only hidden in the UI. The DSH Host is a forwarding layer; clients such as `lib/kp.js` (and any leftover pre-0.4 `kp.py` copy retained from an old checkout/install) are outside it.
 4. Do not weaken redaction, host policy, timeout-default-deny, or token/auth checks for convenience. New capabilities need explicit policy and audit coverage.
 5. Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:` …). Keep PRs focused.
 

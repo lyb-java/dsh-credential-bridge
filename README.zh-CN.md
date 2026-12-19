@@ -76,7 +76,7 @@
 5. 如果还没配置凭证库：在概览的「凭证库文件 → 更改路径」填入你的 `.kdbx` 绝对路径并保存（broker 未启动时也能保存）。`keepassxc_cli` 可在 `%LOCALAPPDATA%/kp-broker/config.json` 里改为绝对路径（默认走 `PATH`）。
 6. 启动 broker 并用主密码解锁；需要下次自动解锁就保持「记住主密码」勾选。
 
-Host `Config` schema 只保留 3 个可选 volatile 行字段：`brokerConfig`（高级：显式配置文件路径）、`stateDir`（状态目录）、`port`（端口覆盖）。凭证库路径由面板写入 broker 配置，不通过插件 Config 重复覆盖。
+Host `Config` schema 保留 6 个可选 volatile 行字段：`brokerConfig`（高级：显式配置文件路径）、`stateDir`（状态目录）、`port`（端口覆盖），以及旧版的 `brokerDir`、`database`、`python`。后三个仅用于升级兼容：`brokerDir` 只在首次迁移时帮助定位旧 `config.json`，`database` 只把旧覆盖一次性迁入 broker 配置，之后由面板的凭证库路径编辑接管；`python` 完全忽略（不再需要 Python）。新用户不需要填写这三个旧字段。
 
 ### 从本地克隆安装（开发）
 
@@ -89,7 +89,7 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 
 ### 配置参考
 
-用户配置默认在 `%LOCALAPPDATA%/kp-broker/config.json`（状态目录可用插件 `stateDir` / `KP_STATE_DIR` 覆盖）；`broker/config.example.json` 是模板，**不要再把运行配置放进仓库或安装包目录**。首次创建/迁移时：
+用户配置默认在 `%LOCALAPPDATA%/kp-broker/config.json`（状态目录可用插件 `stateDir` / `KP_STATE_DIR` 覆盖）；`broker/config.example.json` 是模板，**不要再把运行配置放进仓库或安装包目录**。首次创建/迁移时会自动查找旧 `<包根>/broker/config.json`、旧 profile 的 pnpm 虚拟 store 中 `dsh-credential-bridge@0.3.x` 包内配置、`KP_BROKER_DIR`/旧插件 `brokerDir` 指向的 `config.json`；迁移时按**旧配置所在目录**把 `database`/`index_file`/路径型 `keepassxc_cli` 固化成绝对路径并去掉 `paths_root`，避免相对路径搬家后失准。旧插件行里的 `database` 覆盖会一次性写入新配置（写标记后不再拦截面板设置）。如果你手动把旧配置放在别处，可把 `config.json` 复制到 `%LOCALAPPDATA%\kp-broker\config.json` 再启动（建议先把相对路径改为绝对路径）。配置内容：
 
 - `database`：KeePassXC 库文件；建议直接用面板「更改路径」保存（会校验 `.kdbx/.kdb4`、存在、文件非空）。默认示例是 `~/.kp-bridge/vault.kdbx`，需要自己指定。
 - `keepassxc_cli`：默认 `keepassxc-cli` 走 `PATH`；也可填绝对路径。
@@ -97,6 +97,7 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 - 运行状态同目录：`token`、`master.dpapi`、`audit.log`、`broker.log`。这些都不入库。
 - 配置中相对路径默认相对配置文件所在目录，`"paths_root": ".."` 或 `KP_WORKSPACE_ROOT` 可改基目录。
 - 环境变量回退：`KP_BROKER_CONFIG`（显式配置）、`KP_STATE_DIR`、`KP_PORT`、`KP_HOST`。`KP_BROKER_DIR` 仅用于迁移旧布局。
+- 升级兼容：若升级后旧版 Python broker 仍占用端口，宿主会识别旧版本并在概览提示「重启 broker」；点「自检 → 重启 broker」即可切到内置 Node 引擎。未重启前不要修改策略或凭证库路径，避免旧进程写入旧配置。新 broker 在后台执行 DPAPI/Windows Hello 自动解锁，HTTP 先开始监听，不会因等待 Hello 被启动探测杀掉。
 
 模板 `broker/config.example.json` 默认开启严格主机白名单、DSH 内未知主机审批、30 分钟空闲锁、锁屏/唤醒自动锁。条目 URL 补齐后可在面板按需调整。
 
@@ -122,7 +123,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 ```
 
-`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置；旧版 `python kp.py ...` 只是兼容客户端，可继续通过 HTTP API 操作新 broker，但新部署不再需要 Python。
+`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置。旧版本（0.3.x）安装目录里留下的 `kp.py` 副本仍可通过同一 HTTP API 当兼容客户端使用，但 0.4.0 包不再包含它，新部署不需要 Python。
 
 ### 安装 DSH 插件（从本地克隆目录）
 

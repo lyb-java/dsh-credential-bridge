@@ -4,6 +4,7 @@ import { makeRoutes, bridgeAuthRejection, sameOriginRequest } from "./routes";
 import { registerTools } from "./tools";
 
 export { BrokerClient, resolvePaths } from "./broker-client";
+export { resolveConfig } from "./shared/state";
 
 /** Required services for the capabilities this plugin always provides. */
 export const inject = ["tools"];
@@ -14,18 +15,27 @@ export const inject = ["tools"];
  * the live values through the getter view built by livePluginConfig().
  */
 export const Config = Schema.object({
+  brokerDir: Schema.string()
+    .description("Deprecated (pre-0.4): directory that may hold a legacy broker/config.json; read once during migration, then ignored.")
+    .volatile(),
   brokerConfig: Schema.string()
     .description("Advanced: explicit broker config.json path (default: <stateDir>/config.json).")
     .volatile(),
   stateDir: Schema.string()
     .description("Directory for config.json, the local auth token, DPAPI blob, audit log and broker.log (default: %LOCALAPPDATA%/kp-broker).")
     .volatile(),
+  python: Schema.string()
+    .description("Deprecated (pre-0.4): Python interpreter setting; the broker is now a native Node engine and no Python is used.")
+    .volatile(),
   port: Schema.number()
     .description("Broker port override (default: config.json port, or 18765).")
     .volatile(),
+  database: Schema.string()
+    .description("Deprecated (pre-0.4): vault path override; migrated once into broker config, after which edit the vault path from the Overview panel.")
+    .volatile(),
 });
 
-const CONFIG_KEYS = ["brokerConfig", "stateDir", "port"] as const;
+const CONFIG_KEYS = ["brokerDir", "brokerConfig", "stateDir", "python", "port", "database"] as const;
 
 function configValue(value: unknown): unknown {
   const v = value as { get?: () => unknown } | undefined;

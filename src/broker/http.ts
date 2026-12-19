@@ -8,7 +8,7 @@ import type { Broker } from "./broker";
 import { loadConfig } from "./config";
 import { NotFoundError, ValidationError, VaultLockedError } from "./errors";
 import { extractDestinationsStrict, normHost, progKey, urlHost, validateArgv } from "./security";
-import { redactAll, decodeBuffer, localStamp, sleep } from "./util";
+import { redactAll, localStamp } from "./util";
 
 const VERSION = "3.0.0";
 

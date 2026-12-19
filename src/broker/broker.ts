@@ -4,7 +4,7 @@ import path from "node:path";
 import { AuditLog } from "./audit";
 import { ValidationError, VaultLockedError } from "./errors";
 import { normHost, urlHost } from "./security";
-import { atomicWriteConfig, validateVaultPath } from "../shared/state";
+import { atomicWriteConfig, configRoot, validateVaultPath } from "../shared/state";
 import { Vault } from "./vault";
 import { dpapiEntropy } from "../shared/state";
 import { dpapiProtect, dpapiUnprotect, helloAvailable, helloVerify } from "./win";
@@ -539,9 +539,11 @@ export class Broker {
     const cfgPath = this.cfg._config_path || path.join(this.stateDir, "config.json");
     const label = String(rawPath ?? "").trim();
     if (!label) throw new ValidationError("请填写凭证库文件路径");
+    const rawText = fs.readFileSync(cfgPath, "utf8");
+    const raw = JSON.parse(rawText);
     let newAbs: string;
     try {
-      newAbs = validateVaultPath(label, path.dirname(cfgPath));
+      newAbs = validateVaultPath(label, configRoot(raw, cfgPath));
     } catch (e: any) {
       throw new ValidationError(String(e?.message || e));
     }
@@ -551,16 +553,27 @@ export class Broker {
     if (same) {
       return { ok: true, vaultChanged: false, locked: this.vault.isLocked(), database: this.vault.db, remembered: fs.existsSync(this.masterFile) };
     }
-    const raw = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     raw.database = newAbs;
     atomicWriteConfig(cfgPath, raw);
     // An explicit human UI switch wins over a launch-time --database override.
+    const previousOverride = this.cfg._database_override;
     delete this.cfg._database_override;
     try {
       const res = await this.reloadConfig(loadConfig);
       this.audit({ action: "database-set", ok: true, vaultChanged: res.vaultChanged, database: res.database });
       return { ok: true, ...res };
     } catch (e: any) {
+      // Transactional: if the candidate cannot be loaded (for example a broken
+      // keepassxc_cli path), put the previous config back so disk and the
+      // running Vault never disagree.
+      try {
+        const tmp = `${cfgPath}.restore-${process.pid}-${Date.now()}`;
+        fs.writeFileSync(tmp, rawText, "utf8");
+        fs.renameSync(tmp, cfgPath);
+      } catch {
+        /* original .bak remains on disk */
+      }
+      if (previousOverride) this.cfg._database_override = previousOverride;
       this.audit({ action: "database-set", ok: false, error: String(e?.message || e) });
       throw e;
     }

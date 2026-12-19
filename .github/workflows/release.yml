@@ -44,7 +44,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: verify
+    needs: [verify, broker-verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,3 +70,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes ./dsh-credential-bridge-*.tgz
+
+  broker-verify:
+    name: Windows broker integration (KeePassXC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install KeePassXC
+        run: choco install keepassxc -y --no-progress
+      - name: Locate keepassxc-cli
+        shell: pwsh
+        run: |
+          $roots = @(
+            "$env:ProgramFiles\KeePassXC",
+            "${env:ProgramFiles(x86)}\KeePassXC",
+            "$env:LOCALAPPDATA\Programs\KeePassXC"
+          )
+          $found = Get-ChildItem -Path $roots -Filter keepassxc-cli.exe -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $found) { throw "keepassxc-cli.exe was not found after installing KeePassXC" }
+          Write-Host "Using $found"
+          "KP_KEEPASSXC_CLI=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run broker regression suite
+        run: node --test tests/broker.test.mjs

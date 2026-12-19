@@ -75,6 +75,7 @@ export interface BridgeStatus {
   service?: {
     engine: "node";
     engineReady: boolean;
+    needsRestart?: boolean;
     configExists: boolean;
     configError?: string;
     stateDir?: string;

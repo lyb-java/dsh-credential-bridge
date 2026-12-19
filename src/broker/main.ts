@@ -24,6 +24,7 @@ export { validateArgv, extractDestinationsStrict, normHost, urlHost } from "./se
 export { dpapiEntropy, validateVaultPath, atomicWriteConfig, resolveConfig } from "../shared/state";
 export { dpapiProtect, dpapiUnprotect } from "./win";
 export { loadConfig } from "./config";
+export { runProcess } from "./proc";
 
 interface Args {
   config?: string;
@@ -122,6 +123,7 @@ async function main(): Promise<number> {
   const broker = new Broker(cfg, vault, token, auditLog, auditStateDir, desktopApprover);
 
   let unlockedMsg = "";
+  let backgroundUnlock = false;
   if (args.noPassword) {
     try {
       const items = await vault.listing(false, 0);
@@ -130,41 +132,27 @@ async function main(): Promise<number> {
       console.error(`解锁失败: ${e?.message || e}`);
       return 3;
     }
+  } else if (args.passwordStdin) {
+    const master = await firstStdinLine();
+    if (!master) {
+      console.error("主密码为空，退出。");
+      return 2;
+    }
+    try {
+      await vault.doUnlock(master, true);
+      const items = await vault.listing(false, 0);
+      unlockedMsg = `解锁成功，共 ${items.length} 个条目。`;
+    } catch (e: any) {
+      console.error(`解锁失败: ${e?.message || e}`);
+      return 3;
+    }
   } else {
-    let master: string | null = null;
-    if (args.passwordStdin) {
-      master = await firstStdinLine();
-      if (!master) {
-        console.error("主密码为空，退出。");
-        return 2;
-      }
-    }
-    if (master === null) {
-      const auto = await broker.tryAutoUnlock(null);
-      if (auto.note) {
-        if (auto.master !== null) console.log(auto.note);
-        else console.error(auto.note);
-      }
-      master = auto.master;
-    }
-    if (master) {
-      try {
-        await vault.doUnlock(master, true);
-        const items = await vault.listing(false, 0);
-        unlockedMsg = `解锁成功，共 ${items.length} 个条目。`;
-      } catch (e: any) {
-        if (args.passwordStdin) {
-          console.error(`解锁失败: ${e?.message || e}`);
-          return 3;
-        }
-        console.error(`[auto-unlock] 已保存的主密码无法解锁（可能改过主密码）: ${e?.message || e}`);
-        vault = new Vault(cfg, unlockArgs, null);
-        broker.vault = vault;
-      }
-    }
-    if (!unlockedMsg) {
-      unlockedMsg = "凭证库处于锁定状态：在 DSH 侧栏「凭证桥」面板解锁，或运行 kp unlock。";
-    }
+    // Never block HTTP listen on DPAPI or a Windows Hello prompt: the UI can
+    // show "locked" immediately, then observe the background unlock flip.
+    backgroundUnlock = cfg.security?.auto_unlock !== false && fs.existsSync(path.join(auditStateDir, "master.dpapi"));
+    unlockedMsg = backgroundUnlock
+      ? "broker 已启动，正在用已记住的主密码（DPAPI）自动解锁…"
+      : "凭证库处于锁定状态：在 DSH 侧栏「凭证桥」面板解锁，或运行 kp unlock。";
   }
   console.log(unlockedMsg);
 
@@ -235,6 +223,27 @@ async function main(): Promise<number> {
   console.log(`审计日志: ${auditLog.auditFile}`);
   console.log(`客户端  : node lib/kp.js status`);
   broker.audit({ action: "start", db: cfg.database, entries: vault.entryCount(), port: broker.port });
+
+  if (backgroundUnlock) {
+    void (async () => {
+      const startingVault = broker.vault;
+      const auto = await broker.tryAutoUnlock(null);
+      if (auto.note) {
+        if (auto.master !== null) console.log(auto.note);
+        else console.error(auto.note);
+      }
+      if (!auto.master) return;
+      if (broker.vault !== startingVault || !broker.vault.isLocked()) return;
+      try {
+        await broker.vault.doUnlock(auto.master, true);
+        const items = await broker.vault.listing(false, 0);
+        broker.touch();
+        console.log(`解锁成功，共 ${items.length} 个条目。`);
+      } catch (e: any) {
+        console.error(`[auto-unlock] 已保存的主密码无法解锁（可能改过主密码）: ${e?.message || e}`);
+      }
+    })();
+  }
 
   const heartbeat = setInterval(() => {
     try {

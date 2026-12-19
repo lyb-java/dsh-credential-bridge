@@ -76,7 +76,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 5. If the vault path is not set, use **Overview → Vault file → Change path**, enter the absolute `.kdbx` path and save. This works even while the broker is offline. Set an absolute `keepassxc_cli` in `config.json` if it is not on `PATH`.
 6. Start the broker, unlock with the master password, and leave “Remember master password” checked for DPAPI auto-unlock.
 
-The Host `Config` schema has three optional volatile row fields: `brokerConfig` (advanced explicit config path), `stateDir` and `port`. The vault path is stored in the broker config via the panel, not duplicated in plugin Config.
+The Host `Config` schema keeps six optional volatile row fields: `brokerConfig` (advanced explicit config path), `stateDir`, `port`, and the legacy `brokerDir`, `database`, `python`. The three legacy fields are upgrade-compatibility only: `brokerDir` only helps locate an old `config.json` during first migration, `database` is migrated once into broker config after which the Overview vault editor is authoritative, and `python` is ignored (no Python runtime). New users do not need the legacy fields.
 
 ### From a local checkout
 
@@ -89,7 +89,7 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 
 ### Configuration reference
 
-User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory can be overridden with plugin `stateDir` or `KP_STATE_DIR`). `broker/config.example.json` is a template; do not keep runtime config inside the repo or installed package.
+User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory can be overridden with plugin `stateDir` or `KP_STATE_DIR`). `broker/config.example.json` is a template; do not keep runtime config inside the repo or installed package. First-run migration automatically looks at legacy `<package>/broker/config.json`, old pnpm virtual-store `dsh-credential-bridge@0.3.x` package configs in the profile, and `KP_BROKER_DIR`/legacy `brokerDir` configs; relative `database`/`index_file`/path-like `keepassxc_cli` values are frozen to absolute paths against the OLD config directory and `paths_root` is dropped. A legacy plugin-row `database` override is migrated once into the new config (a marker then stops it overriding later panel edits). If you kept the old config elsewhere, copy it to `%LOCALAPPDATA%\kp-broker\config.json` and prefer absolute paths before starting.
 
 - `database` — KeePassXC vault. Prefer **Overview → Change path** (validates `.kdbx/.kdb4`, existence and non-empty). The sample default `~/.kp-bridge/vault.kdbx` is a placeholder.
 - `keepassxc_cli` — `keepassxc-cli` on `PATH` or an absolute path.
@@ -97,6 +97,7 @@ User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory 
 - Runtime state in the same directory: `token`, `master.dpapi`, `audit.log`, `broker.log`; none are committed or packed.
 - Relative paths resolve against the config directory; `paths_root` or `KP_WORKSPACE_ROOT` changes the base.
 - Environment fallbacks: `KP_BROKER_CONFIG`, `KP_STATE_DIR`, `KP_PORT`, `KP_HOST`. `KP_BROKER_DIR` is only used to locate a legacy config during migration.
+- Upgrade compatibility: if a pre-0.4 Python broker still owns the port after the plugin updates, the Host detects the old version and Overview shows a “Restart broker” hint. Click **Diagnostics → Restart broker** to switch to the native Node engine; do not edit policy or vault path until then (the old process would write the old config). Passive auto-unlock (DPAPI/Windows Hello) now runs after the HTTP listener starts, so startup probes do not kill a broker waiting for Hello.
 
 The template enables strict host allowlisting, DSH approvals for unknown hosts, 30-minute idle lock and lock-screen/resume auto-lock.
 
@@ -122,7 +123,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart on|off|status   # optional Windows login shortcut
 ```
 
-Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. The legacy `python kp.py ...` client still works against the same HTTP API, but new installs need no Python.
+Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. A pre-0.4 install's leftover `kp.py` copy still works as a compatibility client over the same HTTP API, but the 0.4.0 package no longer contains it and new installs need no Python.
 
 ### Install the plugin from this checkout
 

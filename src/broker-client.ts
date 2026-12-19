@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
+import net from "node:net";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   atomicWriteConfig,
+  configPathValue,
+  configRoot,
   expandVars,
   normalizeVaultPath,
   readJsonFile as readConfigJson,
@@ -16,9 +18,15 @@ import {
 
 /** Plugin row config (all optional; environment variables are fallbacks). */
 export interface BridgePluginConfig {
+  /** Deprecated pre-0.4: directory that may contain legacy config.json. */
+  brokerDir?: string;
   brokerConfig?: string;
   stateDir?: string;
+  /** Deprecated pre-0.4 Python interpreter setting; ignored by the Node engine. */
+  python?: string;
   port?: number;
+  /** Deprecated pre-0.4 database override; migrated once into broker config. */
+  database?: string;
 }
 
 export interface BrokerCall {
@@ -44,6 +52,8 @@ const PACKAGE_ROOT = (() => {
   }
 })();
 
+const BROKER_ENGINE_VERSION = "3.0.0";
+
 export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
   const stateDir = resolveStateDir(cfg.stateDir);
   const brokerScript = path.join(PACKAGE_ROOT, "lib", "broker.js");
@@ -54,7 +64,9 @@ export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
       explicitConfig: cfg.brokerConfig,
       stateDir: cfg.stateDir,
       packageRoot: PACKAGE_ROOT,
+      legacyDirs: cfg.brokerDir ? [cfg.brokerDir] : [],
     });
+    migrateLegacyPluginDatabase(cfg, resolved.configPath, resolved.stateDir);
     return { configPath: resolved.configPath, stateDir: resolved.stateDir, brokerScript };
   } catch (e: any) {
     const explicit = cfg.brokerConfig || process.env.KP_BROKER_CONFIG;
@@ -65,8 +77,53 @@ export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
   }
 }
 
+/**
+ * Pre-0.4 plugin Config had `database` as a runtime override. Migrate a
+ * non-empty legacy value into broker config exactly once, then ignore the old
+ * field so the new Overview vault-path editor is authoritative.
+ */
+function migrateLegacyPluginDatabase(cfg: BridgePluginConfig, configPath: string, stateDir: string): void {
+  if (typeof cfg.database !== "string" || !cfg.database.trim()) return;
+  const marker = path.join(stateDir, "legacy-plugin-database.migrated");
+  if (fs.existsSync(marker)) return;
+  const raw = readJsonFile(configPath);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  try {
+    const base = cfg.brokerDir ? path.resolve(expandVars(cfg.brokerDir)) : path.dirname(configPath);
+    const next = normalizeVaultPath(cfg.database, base);
+    if (raw.database !== next) {
+      raw.database = next;
+      atomicWriteConfig(configPath, raw);
+    }
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(marker, new Date().toISOString() + "\n", "utf8");
+  } catch {
+    /* leave the old override for a later attempt if migration cannot be written */
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function portListening(host: string, port: number, timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = net.connect({ host, port });
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
+      resolve(value);
+    };
+    socket.setTimeout(timeoutMs, () => finish(true));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
 }
 
 function readJsonFile(file: string): any | null {
@@ -189,6 +246,7 @@ export class BrokerClient {
       if (Number(raw.port)) port = Number(raw.port);
     }
     if (Number(this.cfg.port)) port = Number(this.cfg.port);
+    if (process.env.KP_HOST) host = process.env.KP_HOST;
     if (process.env.KP_PORT) port = Number(process.env.KP_PORT) || port;
     return { host, port };
   }
@@ -266,12 +324,7 @@ export class BrokerClient {
   }
 
   private configDatabase(raw: any, p: BridgePaths): string | null {
-    if (!raw || typeof raw.database !== "string" || !raw.database.trim()) return null;
-    try {
-      return normalizeVaultPath(raw.database, path.dirname(p.configPath));
-    } catch {
-      return raw.database;
-    }
+    return configPathValue(raw, "database", p.configPath);
   }
 
   /** What the panel shows: broker health + live policy + pending approvals. */
@@ -311,6 +364,7 @@ export class BrokerClient {
       service: {
         engine: "node",
         engineReady: fs.existsSync(p.brokerScript),
+        needsRestart: online && r.json?.version !== BROKER_ENGINE_VERSION,
         configExists: fs.existsSync(p.configPath) && !p.configError,
         configError: p.configError,
         stateDir: p.stateDir,
@@ -396,16 +450,34 @@ export class BrokerClient {
     if (!fs.existsSync(p.brokerScript)) return { ok: false, error: "内置 broker 文件缺失，请重新安装插件" };
     const r = await this.call("POST", "/database", { database: label }, 15_000);
     if (r.status === 200 && r.json?.ok) return { ok: true, ...r.json };
-    if (!r.offline) return { ok: false, error: r.error || "切换凭证库失败" };
+    if (!r.offline) {
+      if (r.status === 404) {
+        return {
+          ok: false,
+          error: "当前运行的 broker 版本较旧，还不支持在面板里切换凭证库。请到「自检」点「重启 broker」升级到内置 Node 引擎后再试。",
+        };
+      }
+      return { ok: false, error: r.error || "切换凭证库失败" };
+    }
+    // Offline is only safe when nothing is actually listening on the port. A
+    // missing token with a live listener means stateDir/port mismatch: refuse
+    // instead of writing behind a running broker's back.
+    const { host, port } = this.address();
+    if (await portListening(host, port, 500)) {
+      return {
+        ok: false,
+        error: "检测到 broker 端口仍在监听，但当前找不到匹配的本机 token。请先重启或停止 broker，再切换凭证库路径。",
+      };
+    }
     // Broker is not running: validate here and persist for the next start.
     let next: string;
+    const raw = readJsonFile(p.configPath);
     try {
-      next = validateVaultPath(label, path.dirname(p.configPath));
+      next = validateVaultPath(label, configRoot(raw, p.configPath));
     } catch (e: any) {
       return { ok: false, error: String(e?.message || e) };
     }
     try {
-      const raw = readJsonFile(p.configPath);
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "配置文件无法读取" };
       raw.database = next;
       atomicWriteConfig(p.configPath, raw);
@@ -476,6 +548,17 @@ export class BrokerClient {
     if (p.configError) return { ok: false, online: false, error: p.configError };
     if (!fs.existsSync(p.brokerScript)) {
       return { ok: false, online: false, error: "内置 broker 文件缺失，请重新安装插件" };
+    }
+    const existing = await this.health();
+    if (existing.status === 200 && existing.json?.ok === true) {
+      if (existing.json.version === BROKER_ENGINE_VERSION) {
+        return { ok: true, online: true, locked: existing.json.locked === true };
+      }
+      return {
+        ok: false,
+        online: true,
+        error: `检测到旧版 broker 仍在运行（v${existing.json.version || "?"}）。请到「自检」点「重启 broker」切换到内置 Node 引擎。`,
+      };
     }
     const runtimes = this.nodeRuntimeCandidates();
     if (!runtimes.length) {

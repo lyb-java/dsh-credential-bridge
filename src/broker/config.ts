@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expandVars } from "../shared/state";
+import { configPathValue } from "../shared/state";
 
 export function whichCommand(prog: string): string | null {
   if (!prog) return null;
@@ -35,22 +35,9 @@ export function loadConfig(configPath: string): Record<string, any> {
   const abs = path.resolve(configPath);
   const rawText = fs.readFileSync(abs, "utf8");
   const cfg = JSON.parse(rawText);
-  const base = path.dirname(abs);
-  let root = base;
-  const pathsRoot = cfg.paths_root;
-  if (typeof pathsRoot === "string" && pathsRoot.trim()) {
-    const expanded = expandVars(pathsRoot.trim());
-    root = path.resolve(base, expanded);
-  } else if (process.env.KP_WORKSPACE_ROOT) {
-    root = path.resolve(expandVars(process.env.KP_WORKSPACE_ROOT));
-  }
   for (const key of ["database", "index_file", "keepassxc_cli"]) {
-    const v = cfg[key];
-    if (typeof v === "string" && v) {
-      const expanded = expandVars(v);
-      const absolute = path.isAbsolute(expanded) || /^[A-Za-z]:[\\/]/.test(expanded);
-      cfg[key] = absolute ? expanded : path.resolve(root, expanded);
-    }
+    const resolved = configPathValue(cfg, key, abs);
+    if (resolved) cfg[key] = resolved;
   }
   const cli = cfg.keepassxc_cli;
   if (typeof cli === "string" && cli) {

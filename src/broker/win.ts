@@ -38,6 +38,9 @@ function runPs(script: string, opts: { input?: string; timeoutMs?: number; env?:
     }, opts.timeoutMs ?? 30_000);
     child.stdout.on("data", (d: Buffer) => out.push(d));
     child.stderr.on("data", (d: Buffer) => err.push(d));
+    child.stdin.on("error", () => {
+      /* PowerShell may exit before stdin is fully consumed; close code/stderr is authoritative */
+    });
     child.on("error", (e) => {
       if (done) return;
       done = true;

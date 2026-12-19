@@ -172,6 +172,17 @@ test("unit: command allowlist and destination parsing", () => {
   assert.deepEqual(mod.extractDestinationsStrict(["ssh", "alice@ssh.example"])[0], ["ssh.example"]);
 });
 
+test("unit: child exiting before reading stdin cannot crash the broker", async () => {
+  const r = await mod.runProcess(process.execPath, ["-e", "process.exit(0)"], {
+    input: Buffer.alloc(2 * 1024 * 1024, 0x78),
+    timeoutMs: 10_000,
+  });
+  assert.equal(r.rc, 0);
+  const missing = await mod.runProcess(path.join(os.tmpdir(), "kpb-no-such-executable-xyz"), [], { timeoutMs: 5000 });
+  assert.equal(missing.rc, 127);
+  assert.equal(missing.notFound, true);
+});
+
 // ---------------------------------------------------------------- integration
 
 test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "win32" ? "Windows only" : !KPCLI ? "keepassxc-cli not found" : false }, async (t) => {
@@ -287,7 +298,11 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) throw new Error("broker exited: " + brokerLog);
       const r = await call("/health");
-      if (r.status === 200 && r.json?.ok) return;
+      if (r.status === 200 && r.json?.ok) {
+        // Passive startup listens first and auto-unlocks in the background; if
+        // DPAPI remembered a password, wait for the unlocked flip.
+        if (withPassword || !r.json.remembered || r.json.locked === false) return;
+      }
       await sleep(250);
     }
     throw new Error("broker did not become ready: " + brokerLog);
@@ -452,6 +467,10 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
       const j = JSON.parse(p.stdout);
       assert.equal(j.status, 200);
       assert.equal(JSON.parse(j.body).authorization, "Bearer «REDACTED»");
+      p = await runNodeAsync([KP_JS, "totp", "no-such-entry-kpb"], { ...env, KP_PORT: String(port) });
+      assert.equal(p.status, 1);
+      assert.match(p.stderr, /错误:/);
+      assert.ok(!/\n\s+at\s/.test(p.stderr), p.stderr);
     });
 
     await t.test("audit hash chain verifies and locates tampering", async () => {
@@ -663,6 +682,32 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
       }
       assert.equal(JSON.parse(fs.readFileSync(altCfg, "utf8")).policy.host_enforcement, "enforce");
       assert.equal(b.cfg.policy.host_enforcement, "enforce");
+    });
+
+    await t.test("unit: failed vault-path reload rolls config back and keeps the live Vault", async () => {
+      const altCfg = path.join(tmp, "rollback-config.json");
+      const data = structuredClone(cfg);
+      fs.writeFileSync(altCfg, JSON.stringify(data));
+      const cfg2 = structuredClone(data);
+      cfg2._config_path = altCfg;
+      const unitState = path.join(tmp, "unit-state-rollback");
+      const vault = new mod.Vault(cfg2, [], MASTER);
+      const b = new mod.Broker(cfg2, vault, "tok", new mod.AuditLog(unitState), unitState);
+      const second = path.join(tmp, "rollback-second.kdbx");
+      fs.copyFileSync(db, second);
+      // Simulate keepassxc-cli becoming unavailable between launch and the edit.
+      const broken = structuredClone(data);
+      broken.keepassxc_cli = path.join(tmp, "missing-keepassxc-cli.exe");
+      broken.database = db;
+      const brokenText = JSON.stringify(broken, null, 2) + "\n";
+      fs.writeFileSync(altCfg, brokenText);
+      await assert.rejects(() => b.setDatabase(second, mod.loadConfig), /keepassxc-cli 不存在/);
+      const after = JSON.parse(fs.readFileSync(altCfg, "utf8"));
+      assert.equal(after.database, db);
+      assert.equal(after.keepassxc_cli, broken.keepassxc_cli);
+      assert.equal(b.vault.db, db);
+      assert.equal(b.vault.isLocked(), false);
+      assert.equal(b.cfg.database, db);
     });
 
     await t.test("unit: session guards, usage index, override and approval race", async () => {

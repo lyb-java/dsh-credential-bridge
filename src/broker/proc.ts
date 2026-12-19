@@ -64,6 +64,11 @@ export function runProcess(exe: string, args: string[], opts: RunOptions = {}): 
       total += d.length;
       if (total <= limit) err.push(d);
     });
+    // A child may exit before consuming stdin (bad args, missing vault, early
+    // error). EPIPE/EOF on stdin must never become an uncaught broker crash.
+    child.stdin.on("error", () => {
+      /* child closed stdin early; exit code/stderr carries the real error */
+    });
     child.on("error", (e: NodeJS.ErrnoException) => {
       const notFound = e?.code === "ENOENT";
       finish({

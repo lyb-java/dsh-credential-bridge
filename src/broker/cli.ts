@@ -84,7 +84,7 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
     headers["Content-Type"] = "application/json; charset=utf-8";
     headers["Content-Length"] = String(body.length);
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const req = http.request(
       {
         hostname: url.hostname,
@@ -108,7 +108,8 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
           const status = res.statusCode || 0;
           if (status < 200 || status >= 300) {
             process.stderr.write("错误: " + String(obj.error ?? obj) + "\n");
-            throw new ExitError(1);
+            reject(new ExitError(1));
+            return;
           }
           resolve(obj);
         });
@@ -117,7 +118,7 @@ function call(apiPath: string, payload?: unknown, timeoutMs = 120_000): Promise<
     req.on("timeout", () => req.destroy(new Error("请求超时")));
     req.on("error", (e: any) => {
       process.stderr.write(`连不上 broker（${url.origin}）：${e?.message || e}\n先启动 broker（DSH 侧栏「凭证桥」面板，或 node lib/broker.js）\n`);
-      throw new ExitError(2);
+      reject(new ExitError(2));
     });
     if (body) req.write(body);
     req.end();
@@ -226,7 +227,7 @@ async function askPassword(entry: string): Promise<number> {
     return 1;
   }
   const r = await call("/edit", { entry, password: pw });
-  out(`已写入：${r.get("entry")}`);
+  out(`已写入：${r.entry}`);
   return 0;
 }
 

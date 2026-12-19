@@ -115,7 +115,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
   const handleVaultSave = async () => {
     const next = vaultPath.trim();
     if (!next) {
-      onToast("error", t.vaultFileLabel);
+      onToast("error", t.vaultFileEmpty);
       return;
     }
     setVaultBusy(true);
@@ -168,6 +168,12 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
           <button className="kpb-btn small ghost" type="button" onClick={() => void onRefresh()}>
             {t.retry}
           </button>
+        </div>
+      )}
+
+      {online && status?.service?.needsRestart && (
+        <div className="kpb-notice warn" role="status">
+          {t.engineUpgradeHint}
         </div>
       )}
 

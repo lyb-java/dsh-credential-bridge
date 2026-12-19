@@ -13,6 +13,8 @@ export interface StateOptions {
   stateDir?: string;
   /** Package root used for one-time migration of the legacy broker/config.json. */
   packageRoot?: string;
+  /** Extra legacy directories that may contain a pre-0.4 broker/config.json. */
+  legacyDirs?: string[];
 }
 
 export interface ResolvedConfig {
@@ -40,6 +42,24 @@ export function resolveStateDir(explicit?: string): string {
   if (picked) return path.resolve(expandVars(picked));
   const base = process.env.LOCALAPPDATA || os.homedir();
   return path.join(base, "kp-broker");
+}
+
+/** Base directory for relative config paths (paths_root / KP_WORKSPACE_ROOT / config dir). */
+export function configRoot(raw: any, configPath: string): string {
+  const base = path.dirname(path.resolve(configPath));
+  const pathsRoot = raw && typeof raw.paths_root === "string" ? raw.paths_root.trim() : "";
+  if (pathsRoot) return path.resolve(base, expandVars(pathsRoot));
+  if (process.env.KP_WORKSPACE_ROOT) return path.resolve(expandVars(process.env.KP_WORKSPACE_ROOT));
+  return base;
+}
+
+/** Resolve one path-valued config field exactly as the broker loads it. */
+export function configPathValue(raw: any, key: string, configPath: string): string | null {
+  const value = raw && raw[key];
+  if (typeof value !== "string" || !value.trim()) return null;
+  const expanded = expandVars(value);
+  const absolute = path.isAbsolute(expanded) || /^[A-Za-z]:[\\/]/.test(expanded);
+  return absolute ? expanded : path.resolve(configRoot(raw, configPath), expanded);
 }
 
 export function defaultBrokerConfig(): Record<string, any> {
@@ -119,7 +139,15 @@ export function resolveConfig(options: StateOptions = {}): ResolvedConfig {
     configPath = path.join(stateDir, "config.json");
     if (!fs.existsSync(configPath)) {
       const legacyCandidates: string[] = [];
-      if (options.packageRoot) legacyCandidates.push(path.join(options.packageRoot, "broker", "config.json"));
+      if (options.packageRoot) {
+        legacyCandidates.push(path.join(options.packageRoot, "broker", "config.json"));
+        legacyCandidates.push(...discoverLegacyPackageConfigs(options.packageRoot));
+      }
+      for (const dir of options.legacyDirs || []) {
+        if (typeof dir === "string" && dir.trim()) {
+          legacyCandidates.push(path.join(path.resolve(expandVars(dir.trim())), "config.json"));
+        }
+      }
       if (process.env.KP_BROKER_DIR) legacyCandidates.push(path.join(expandVars(process.env.KP_BROKER_DIR), "config.json"));
       const legacy = legacyCandidates.find((p) => {
         try {
@@ -128,14 +156,11 @@ export function resolveConfig(options: StateOptions = {}): ResolvedConfig {
           return false;
         }
       });
+      // Prefer an in-place package config first; discovered old-version configs
+      // are already ordered newest-first by mtime.
       if (legacy) {
         fs.mkdirSync(stateDir, { recursive: true });
-        fs.copyFileSync(legacy, configPath);
-        try {
-          fs.chmodSync(configPath, 0o600);
-        } catch {
-          /* best effort on Windows */
-        }
+        migrateLegacyConfigFile(legacy, configPath);
         migrated = true;
       } else {
         safeWriteJson(configPath, defaultBrokerConfig());
@@ -144,6 +169,92 @@ export function resolveConfig(options: StateOptions = {}): ResolvedConfig {
     }
   }
   return { configPath, stateDir, migrated, created };
+}
+
+function discoverLegacyPackageConfigs(packageRoot: string): string[] {
+  const found: { file: string; mtime: number }[] = [];
+  const seen = new Set<string>();
+  const consider = (file: string) => {
+    const abs = path.resolve(file);
+    if (seen.has(abs)) return;
+    seen.add(abs);
+    try {
+      const st = fs.statSync(abs);
+      if (st.isFile()) found.push({ file: abs, mtime: st.mtimeMs });
+    } catch {
+      /* not present */
+    }
+  };
+  const scanPnpm = (pnpmDir: string) => {
+    try {
+      for (const name of fs.readdirSync(pnpmDir)) {
+        if (!/^dsh-credential-bridge@/i.test(name)) continue;
+        consider(path.join(pnpmDir, name, "node_modules", "dsh-credential-bridge", "broker", "config.json"));
+      }
+    } catch {
+      /* not a directory */
+    }
+  };
+  let dir = path.resolve(packageRoot);
+  for (let depth = 0; depth < 8; depth++) {
+    if (path.basename(dir) === ".pnpm") scanPnpm(dir);
+    try {
+      const nm = path.join(dir, "node_modules");
+      consider(path.join(nm, "dsh-credential-bridge", "broker", "config.json"));
+      const pnpmDir = path.join(nm, ".pnpm");
+      if (fs.existsSync(pnpmDir)) scanPnpm(pnpmDir);
+    } catch {
+      /* permission or missing */
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return found.sort((a, b) => b.mtime - a.mtime).map((x) => x.file);
+}
+
+/**
+ * Copy a pre-0.4 config into the new state dir, freezing relative path fields
+ * against the OLD config's base directory before the move. Without this a
+ * legacy `database: "../vault.kdbx"` or `paths_root: ".."` would resolve
+ * against `%LOCALAPPDATA%/kp-broker` and open the wrong file.
+ */
+export function migrateLegacyConfigFile(legacyFile: string, targetFile: string): void {
+  let raw: any;
+  try {
+    raw = JSON.parse(fs.readFileSync(legacyFile, "utf8"));
+  } catch {
+    // Preserve an unreadable legacy file verbatim; the broker will surface the parse error.
+    fs.copyFileSync(legacyFile, targetFile);
+    try {
+      fs.chmodSync(targetFile, 0o600);
+    } catch {
+      /* best effort */
+    }
+    return;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    safeWriteJson(targetFile, raw);
+    return;
+  }
+  for (const key of ["database", "index_file"]) {
+    const resolved = configPathValue(raw, key, legacyFile);
+    if (resolved) raw[key] = resolved;
+  }
+  const cli = raw.keepassxc_cli;
+  if (typeof cli === "string" && /[/\\]|^~|^%|^\$|^[A-Za-z]:/.test(cli.trim())) {
+    const resolved = configPathValue(raw, "keepassxc_cli", legacyFile);
+    if (resolved) raw.keepassxc_cli = resolved;
+  }
+  // Known path fields are now absolute; drop the legacy base so future
+  // relative edits are interpreted against the new config directory.
+  delete raw.paths_root;
+  safeWriteJson(targetFile, raw);
+  try {
+    fs.chmodSync(targetFile, 0o600);
+  } catch {
+    /* best effort */
+  }
 }
 
 export function readJsonFile(file: string): any | null {

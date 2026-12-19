@@ -5,7 +5,7 @@ import path from "node:path";
 import { NotFoundError, ValidationError, VaultLockedError } from "./errors";
 import { runProcess } from "./proc";
 import { progKey } from "./security";
-import { decodeBuffer, parseAttachments, parseExportXml, parseLs, secureUnlink, sleep, type ExportItem } from "./util";
+import { decodeBuffer, parseAttachments, parseExportXml, parseLs, secureUnlink, type ExportItem } from "./util";
 
 class AsyncLock {
   private tail: Promise<void> = Promise.resolve();
@@ -61,6 +61,7 @@ export class Vault {
   private unlockedAtSec: number;
   private cache: ExportItem[] | null = null;
   private cacheAt = 0;
+  private lockEpoch = 0;
   private readonly mutex = new AsyncLock();
 
   constructor(cfg: any, unlockArgs: string[], masterPw: string | null) {
@@ -86,6 +87,7 @@ export class Vault {
   /** Clear the in-memory master password and cache. Key-file vaults cannot be locked. */
   lock(): boolean {
     if (this.unlockArgs.includes("--no-password")) return false;
+    this.lockEpoch++;
     this.pw = null;
     this.locked = true;
     this.unlockedAtSec = 0;
@@ -102,6 +104,7 @@ export class Vault {
         return;
       }
       const old = { pw: this.pw, locked: this.locked, unlockedAt: this.unlockedAtSec };
+      const epoch = this.lockEpoch;
       this.pw = master;
       this.locked = false;
       this.cache = null;
@@ -109,12 +112,27 @@ export class Vault {
       try {
         await this.listingLocked(false, 0);
       } catch (e) {
-        this.pw = old.pw;
-        this.locked = old.locked;
+        if (this.lockEpoch === epoch) {
+          this.pw = old.pw;
+          this.locked = old.locked;
+          this.unlockedAtSec = old.unlockedAt;
+        } else {
+          // A concurrent lock() wins; never resurrect the old unlocked state.
+          this.pw = null;
+          this.locked = true;
+          this.unlockedAtSec = 0;
+        }
         this.cache = null;
         this.cacheAt = 0;
-        this.unlockedAtSec = old.unlockedAt;
         throw e;
+      }
+      if (this.lockEpoch !== epoch || this.locked) {
+        this.pw = null;
+        this.locked = true;
+        this.unlockedAtSec = 0;
+        this.cache = null;
+        this.cacheAt = 0;
+        throw new VaultLockedError("凭证库已锁定");
       }
       this.unlockedAtSec = Date.now() / 1000;
     });
@@ -169,6 +187,8 @@ export class Vault {
   }
 
   private async listingLocked(wantNotes: boolean, ttl: number): Promise<ExportItem[]> {
+    if (this.locked) throw new VaultLockedError("凭证库已锁定");
+    const epoch = this.lockEpoch;
     const now = Date.now() / 1000;
     if (this.cache !== null && now - this.cacheAt < ttl) {
       const cachedHasNotes = this.cache.some((r) => "notes" in r);
@@ -179,9 +199,11 @@ export class Vault {
         return this.cache.map(({ notes: _n, ...rest }) => rest as ExportItem);
       }
     }
-    if (this.locked) throw new VaultLockedError("凭证库已锁定");
     const { rc, out, err } = await this.runCli(["export", "-q", "-f", "xml", ...this.unlockArgs, this.db], 60);
     if (rc !== 0) throw new Error(err.trim() || `export 失败 rc=${rc}`);
+    // lock() may have happened while keepassxc-cli was decrypting; discard the
+    // result and never repopulate the cache after a lock.
+    if (this.locked || this.lockEpoch !== epoch) throw new VaultLockedError("凭证库已锁定");
     const items = parseExportXml(out);
     if (wantNotes) {
       this.cache = items.map((it) => ({ ...it }));

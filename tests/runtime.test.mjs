@@ -3,11 +3,16 @@
 // keepassxc-cli is never invoked.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { BrokerClient, resolvePaths } from "../lib/index.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { BrokerClient, resolveConfig, resolvePaths } from "../lib/index.js";
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const KP_JS = path.join(ROOT, "lib", "kp.js");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kpb-runtime-test-"));
 const state = path.join(tmp, "state");
 fs.mkdirSync(state, { recursive: true });
@@ -39,6 +44,69 @@ fs.writeFileSync(
   }),
 );
 fs.writeFileSync(path.join(state, "master.dpapi"), Buffer.from("stale-blob"));
+
+// --- legacy config migration discovery + relative path rewrite -------------
+{
+  const profiles = path.join(tmp, "profiles", "desktop");
+  const newRoot = path.join(profiles, "node_modules", ".pnpm", "dsh-credential-bridge@0.4.0", "node_modules", "dsh-credential-bridge");
+  const oldRoot = path.join(profiles, "node_modules", ".pnpm", "dsh-credential-bridge@0.3.3", "node_modules", "dsh-credential-bridge");
+  const oldBroker = path.join(oldRoot, "broker");
+  fs.mkdirSync(oldBroker, { recursive: true });
+  const legacyDb = path.join(oldRoot, "vault.kdbx");
+  fs.writeFileSync(legacyDb, Buffer.from("legacy-vault"));
+  const legacyCfg = path.join(oldBroker, "config.json");
+  fs.writeFileSync(
+    legacyCfg,
+    JSON.stringify({
+      database: "vault.kdbx",
+      paths_root: "..",
+      index_file: "index.md",
+      keepassxc_cli: "keepassxc-cli",
+      port: 18765,
+    }),
+  );
+  const migState = path.join(tmp, "migrated-state");
+  const res = resolveConfig({ packageRoot: newRoot, stateDir: migState });
+  assert.equal(res.migrated, true);
+  const migrated = JSON.parse(fs.readFileSync(path.join(migState, "config.json"), "utf8"));
+  assert.equal(migrated.database, legacyDb);
+  assert.equal(migrated.index_file, path.join(oldRoot, "index.md"));
+  assert.equal(migrated.keepassxc_cli, "keepassxc-cli");
+  assert.equal("paths_root" in migrated, false);
+  assert.equal(fs.existsSync(legacyCfg), true);
+  const again = resolveConfig({ packageRoot: newRoot, stateDir: migState });
+  assert.equal(again.migrated, false);
+  assert.equal(again.created, false);
+}
+
+// --- legacy plugin Config.brokerDir + Config.database one-time migration ---
+{
+  const legacyBroker = path.join(tmp, "legacy-broker");
+  fs.mkdirSync(legacyBroker, { recursive: true });
+  const baseDb = path.join(legacyBroker, "base.kdbx");
+  const overrideDb = path.join(tmp, "override.kdbx");
+  fs.writeFileSync(baseDb, Buffer.from("base"));
+  fs.writeFileSync(overrideDb, Buffer.from("override"));
+  fs.writeFileSync(
+    path.join(legacyBroker, "config.json"),
+    JSON.stringify({ database: "base.kdbx", keepassxc_cli: fakeCli, port }),
+  );
+  const legacyState = path.join(tmp, "legacy-state");
+  const legacyClient = new BrokerClient({
+    stateDir: legacyState,
+    brokerDir: legacyBroker,
+    database: overrideDb,
+  });
+  const st = await legacyClient.status();
+  assert.equal(st.online, false);
+  const saved = JSON.parse(fs.readFileSync(path.join(legacyState, "config.json"), "utf8"));
+  assert.equal(saved.database, overrideDb);
+  assert.equal(fs.existsSync(path.join(legacyState, "legacy-plugin-database.migrated")), true);
+  // A later change to the deprecated field must not keep overriding the panel-edited path.
+  const later = new BrokerClient({ stateDir: legacyState, database: baseDb });
+  await later.status();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(legacyState, "config.json"), "utf8")).database, overrideDb);
+}
 
 const client = new BrokerClient({ stateDir: state, brokerConfig: cfgPath });
 try {
@@ -77,6 +145,21 @@ try {
   assert.equal(r.ok, false);
   assert.match(r.error, /\.kdbx/);
 
+  // Offline write is refused when something is listening but no token exists.
+  const phantom = net.createServer();
+  await new Promise((resolve, reject) => {
+    phantom.once("error", reject);
+    phantom.listen(port, "127.0.0.1", resolve);
+  });
+  try {
+    r = await client.setDatabase(oldDb);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /端口仍在监听/);
+    assert.equal(JSON.parse(fs.readFileSync(cfgPath, "utf8")).database, newDb);
+  } finally {
+    await new Promise((resolve) => phantom.close(resolve));
+  }
+
   // Start the native broker (locked; keepassxc-cli is never called).
   const started = await client.startBroker();
   assert.equal(started.ok, true, JSON.stringify(started));
@@ -104,6 +187,55 @@ try {
   assert.equal(restarted.locked, true);
   await client.call("POST", "/shutdown", {}, 5000);
   await new Promise((resolve) => setTimeout(resolve, 500));
+
+  // A pre-0.4 Python broker still answering /health must be detected, not
+  // mistaken for a successfully started native engine.
+  const oldPort = await new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.on("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+  const oldBroker = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/health") {
+      const body = JSON.stringify({ ok: true, version: "2.0", locked: true });
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+      res.end(body);
+      return;
+    }
+    const body = JSON.stringify({ ok: false, error: "未知路径 " + req.url });
+    res.writeHead(404, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+    res.end(body);
+  });
+  await new Promise((resolve) => oldBroker.listen(oldPort, "127.0.0.1", resolve));
+  try {
+    const oldClient = new BrokerClient({ stateDir: state, brokerConfig: cfgPath, port: oldPort });
+    const oldStatus = await oldClient.status();
+    assert.equal(oldStatus.online, true);
+    assert.equal(oldStatus.health.version, "2.0");
+    assert.equal(oldStatus.service.needsRestart, true);
+    const startedOld = await oldClient.startBroker();
+    assert.equal(startedOld.ok, false);
+    assert.equal(startedOld.online, true);
+    assert.match(startedOld.error, /旧版 broker/);
+    const dbSwitch = await oldClient.setDatabase(newDb);
+    assert.equal(dbSwitch.ok, false);
+    assert.match(dbSwitch.error, /版本较旧|重启/);
+  } finally {
+    await new Promise((resolve) => oldBroker.close(resolve));
+  }
+
+  // CLI error paths return a clean exit code and message, never an uncaught stack.
+  const cli = spawnSync(process.execPath, [KP_JS, "status"], {
+    env: { ...process.env, KP_STATE_DIR: state, KP_PORT: String(port) },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.match(cli.stderr, /连不上 broker/);
+  assert.ok(!/\n\s+at\s/.test(cli.stderr), cli.stderr);
 } finally {
   try {
     await client.call("POST", "/shutdown", {}, 2000);
