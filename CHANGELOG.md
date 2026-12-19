@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — 2026-12-19
+
+### Fixed
+
+- **README release links are pinned by tag**: `releases/latest/download/dsh-credential-bridge-0.3.2.tgz` would resolve `latest` to a future tag whose asset still has the old filename, returning 404. The English and Chinese install steps now point at the pinned `v0.3.3` tarball, matching the curated registry's `tarball` field.
+
+### Tests
+
+- `pack-check` now requires `screenshots.json`, all three `docs/screenshots/*.png` files and `assets/icon-180.png`, so a future release cannot silently drop the storefront assets.
+
+### Verified
+
+- Final v0.3.2 asset was separately installed from the GitHub Release URL into a fresh isolated `$DSH_HOME` profile (`dsh plugin --profile clean-0322 add ...`, exit 0 in 9.3 s), reported `0.3.2`, composed the `dsh-credential-bridge` Host row, booted with the isolated broker, and rendered the updated footer in the panel.
+- The `v0.3.2` Release asset SHA-256 matches GitHub's digest (`a25635d28f84b6cd4016eee53d0b1d535d476030886240924d9c3f821d9f5562`, 387,635 B, 59 tar entries); `v0.3.3` re-runs the same gates on the documentation-only follow-up.
+
 ## [0.3.2] — 2026-12-19
 
 ### Added

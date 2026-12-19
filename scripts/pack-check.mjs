@@ -40,6 +40,11 @@ const required = [
   "docs/DETAIL.md",
   "docs/DETAIL.zh.md",
   "docs/preview.svg",
+  "screenshots.json",
+  "assets/icon-180.png",
+  "docs/screenshots/overview-light.png",
+  "docs/screenshots/credentials-light.png",
+  "docs/screenshots/approval-card.png",
   "tests/host-routes.test.mjs",
 ];
 const missing = required.filter((f) => !files.includes(f));
