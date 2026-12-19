@@ -1,6 +1,6 @@
 {
   "name": "dsh-credential-bridge",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": false,
   "type": "module",
   "packageManager": "pnpm@11.22.0",
@@ -51,6 +51,9 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/preview.svg",
+    "docs/screenshots/",
+    "screenshots.json",
+    "assets/icon-180.png",
     "tests/host-routes.test.mjs",
     "tests/config-schema.test.mjs",
     "tests/test_kp_v2.py",

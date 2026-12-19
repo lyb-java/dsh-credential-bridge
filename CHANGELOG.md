@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] — 2026-12-19
+
+### Added
+
+- Marketplace presentation assets: root `screenshots.json` with three screenshots captured from an isolated clean-profile install (`docs/screenshots/overview-light.png`, `credentials-light.png`, `approval-card.png`), plus a GitHub-hosted raster storefront icon at `assets/icon-180.png`.
+- DSH Marketplace / `awesome-dsh-plugin` submission metadata: repository already carries the `dsh-plugin` topic; the curated entry points to the pinned v0.3.2 GitHub Release tarball because npm publishing is not available from this machine.
+
+### Fixed
+
+- **Footer copy no longer hard-codes `127.0.0.1:18765`**: the broker port is configurable through Host `Config.port`, `KP_PORT` and `config.json`, so a correctly running broker on another loopback port previously left a misleading address in the panel footer. Both zh and en copy now refer to the local loopback broker without a fixed port.
+
+### Verified
+
+- Installed the v0.3.1 release tarball into a **fresh, isolated DSH profile** with `dsh plugin --profile clean-0331 add ...` (9.5 s, exit 0), booted it, opened the sidebar panel and verified the bundle row is composed (`dsh-credential-bridge`).
+- Against a temporary KeePassXC vault + temporary broker on a separate loopback port (no production vault/config/state access): real DSH approval overlay rendered the request and live countdown; "Allow once" returned HTTP 200, "Deny" returned HTTP 403, "Allow until lock" created a grant and a second request reused it without a card, and the grants tab revoked it. TOTP UI matched an independently computed 6-digit code and refreshed at the 30 s boundary; hide/show toggle worked.
+- Default (non-glass) light theme verified on the clean profile: page text `rgb(15, 17, 21)` on white, plugin switches computed identically to host switches (ON `rgb(15,17,21)` + white thumb translated 16 px; OFF `rgba(0,0,0,0.12)` + white thumb).
+- Idle auto-lock watcher verified live with a scaled `idle_lock_minutes=0.05` config: broker locked after ~8 s with audit `auto-lock reason=idle`, and the panel switched to the locked/unlock view.
+
 ## [0.3.1] — 2026-12-19
 
 ### Fixed
