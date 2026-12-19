@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.3.0`，在 DSH 0.3.0-rc.2 / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.3.0` 是 DSH 原生集成版（locale 服务、Config schema、宿主图标与 token），见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.3.1`，在 DSH 0.3.0-rc.2 / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.3.0` 是 DSH 原生集成版（locale 服务、Config schema、宿主图标与 token），`0.3.1` 修审批倒计时首帧，见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -70,7 +70,7 @@
 ### 从 Release 安装（推荐，无需构建）
 
 1. 在 DeepSeek Harness 打开 **插件 → 添加插件**。
-2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.0.tgz`；开发时可改填本地克隆目录。
+2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.1.tgz`；开发时可改填本地克隆目录。
 3. 启用 **凭证桥**（`dsh-credential-bridge`）。bundle 页会显示详情插图和来源位置。
 4. 在已安装包目录（或你的克隆目录）里从 `broker/config.example.json` 复制出 `broker/config.json`，填好 `database` 与 `keepassxc_cli`，然后在面板里启动 broker。
 5. 点左侧栏 **凭证桥** 打开并解锁。

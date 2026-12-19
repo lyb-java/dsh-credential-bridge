@@ -175,7 +175,9 @@ export function ApprovalOverlay() {
 
   if (items.length === 0) return null;
   const item = items[0];
-  const remaining = Math.max(0, Math.ceil(Number(item.created || 0) + Number(item.timeout || 45) - now / 1000));
+  const total = Number(item.timeout) || 45;
+  // Clamp to the timeout: a stale clock must never show more than `total` seconds.
+  const remaining = Math.min(total, Math.max(0, Math.ceil(Number(item.created || 0) + total - now / 1000)));
   const stale = remaining <= 0;
 
   return (
@@ -197,7 +199,7 @@ export function ApprovalOverlay() {
         <span style={{ marginLeft: "auto" }}>
           <ProgressRing
             remaining={remaining}
-            total={Number(item.timeout) || 45}
+            total={total}
             size={30}
             label={`${remaining} ${t.autoDenyIn}`}
           />

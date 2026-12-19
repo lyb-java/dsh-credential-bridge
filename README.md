@@ -10,7 +10,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.3.0` — verified with DSH 0.3.0-rc.2, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.3.0` is the native DSH integration pass (locale service, Config schema, host artwork/tokens). See [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.3.1` — verified with DSH 0.3.0-rc.2, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.3.0` is the native DSH integration pass (locale service, Config schema, host artwork/tokens). `0.3.1` fixes the approval countdown's first frame. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -70,7 +70,7 @@ Master-password unlock/lock/remember/forget and approval decisions are **not** t
 ### Install from a release (recommended, no build)
 
 1. In DeepSeek Harness open **Plugins → Add plugin**.
-2. Paste the release tarball URL `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.0.tgz`, or install the local checkout directory for development.
+2. Paste the release tarball URL `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.1.tgz`, or install the local checkout directory for development.
 3. Enable **Credential bridge** (`dsh-credential-bridge`). Its bundle page shows the detail image and the source location.
 4. Copy `broker/config.example.json` to `broker/config.json` inside the installed package (or your checkout), set `database` and `keepassxc_cli`, then let the panel start the broker.
 5. Open **Credential bridge** in the sidebar and unlock.

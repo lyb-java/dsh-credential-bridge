@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-19
+
+### Fixed
+
+- **Approval countdown first frame**: on a long-lived page, when a new pending approval arrived, the card could briefly show a remaining time far above the request timeout (for example "2554 秒后自动拒绝") because `useNow` refreshed its clock in a passive effect and the calculation was unbounded. The clock now refreshes in `useLayoutEffect` before paint, and both the overlay and the Approvals tab clamp `remaining` to `[0, timeout]`.
+- Found by an added UI-only smoke test of the approval card (a fake `/approvals` response injected in the page; no broker or vault state touched). The same run verified the render text/buttons and that "Allow once" sends `{ id, choice: "once" }`.
+
 ## [0.3.0] — 2026-12-19
 
 Native DSH integration pass: the bundle now uses the Client locale service, declares a Host Config schema, and follows the host component and artwork conventions.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { STRINGS, useLang } from "./i18n";
 
 export interface ToastMessage {
@@ -170,7 +170,9 @@ export function ErrorDetails({ text }: { text: string }) {
 /** A ticking clock only while `active`; used for countdowns and relative times. */
 export function useNow(intervalMs = 1000, active = true): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
+  // Layout effect: when a countdown becomes active, refresh the clock before
+  // the browser paints, so a card never flashes a stale remaining time.
+  useLayoutEffect(() => {
     if (!active) return;
     setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), intervalMs);

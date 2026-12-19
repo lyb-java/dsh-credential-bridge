@@ -141,12 +141,13 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
             ) : (
               <>
                 {pending.map((p) => {
-                  const remaining = Math.max(0, Math.ceil(Number(p.created || 0) + Number(p.timeout || 45) - now / 1000));
+                  const total = Number(p.timeout) || 45;
+                  const remaining = Math.min(total, Math.max(0, Math.ceil(Number(p.created || 0) + total - now / 1000)));
                   const stale = remaining <= 0;
                   return (
                     <div className="kpb-pending" key={p.id}>
                       <div className="kpb-pending-head">
-                        <ProgressRing remaining={remaining} total={Number(p.timeout) || 45} size={30} label={fmt(t.approvalPendingSince, { n: Math.max(0, (Number(p.timeout) || 45) - remaining) })} />
+                        <ProgressRing remaining={remaining} total={total} size={30} label={fmt(t.approvalPendingSince, { n: Math.max(0, total - remaining) })} />
                         <div className="kpb-pending-info">
                           <div className="kpb-pending-title">
                             <span>{p.entry}</span>
