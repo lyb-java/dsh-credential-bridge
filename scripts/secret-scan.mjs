@@ -36,8 +36,8 @@ function listFiles() {
 }
 
 const forbiddenNames = [
-  /(^|\/)broker\/config\.json$/i,
-  /(^|\/)broker\/config\.json\.(bak|tmp|old)/i,
+  /(^|\/)config\.json$/i,
+  /(^|\/)config\.json\.(bak|tmp|old)/i,
   /(^|\/)(token|master\.dpapi|broker\.log|audit\.log(\..*)?)$/i,
   /(^|\/)\.env(\.|$)/i,
   /\.(kdbx|kdbx-wal|kdbx-old|key|keyx|pem|ppk|p12|pfx|jks|keystore|psafe3)$/i,

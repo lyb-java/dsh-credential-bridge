@@ -1,4 +1,8 @@
-// Build: src/host.ts -> lib/index.js (ESM, node); src/client.tsx -> lib/client.js (browser module-loader format).
+// Build:
+//   src/host.ts        -> lib/index.js   (DSH Host bundle, ESM)
+//   src/broker/main.ts -> lib/broker.js  (native Node broker engine, standalone ESM)
+//   src/broker/cli.ts  -> lib/kp.js      (native Node CLI, standalone ESM)
+//   src/client.tsx     -> lib/client.js  (DSH Client module-loader bundle)
 import { build } from "esbuild";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -20,6 +24,22 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+
+for (const [entry, outfile] of [
+  ["src/broker/main.ts", "broker.js"],
+  ["src/broker/cli.ts", "kp.js"],
+]) {
+  await build({
+    entryPoints: [path.join(root, entry)],
+    outfile: path.join(out, outfile),
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node20",
+    legalComments: "none",
+    logLevel: "info",
+  });
+}
 
 const client = await build({
   entryPoints: [path.join(root, "src/client.tsx")],
@@ -50,4 +70,4 @@ const wrapped = [
   "",
 ].join("\n");
 await writeFile(path.join(out, "client.js"), wrapped, "utf8");
-console.log("built lib/index.js + lib/client.js");
+console.log("built lib/index.js + lib/client.js + lib/broker.js + lib/kp.js");

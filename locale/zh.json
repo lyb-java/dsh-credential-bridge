@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "凭证桥",
-    "description": "本机 kp-broker（KeePassXC .kdbx）的 DSH 原生凭证工作台。点左侧栏钥匙图标打开：浏览/搜索条目、复制用户名、查看带倒计时环的 TOTP 验证码、可视化编辑访问策略（目标主机白名单、未知主机审批、空闲/睡眠/锁屏自动锁定）、按动作与条目筛选审计日志并校验哈希链、处理审批、撤销「锁定前一直允许」授权、运行自检与一键重启。注册六个只用于执行的工具：cred_status、cred_list、cred_http、cred_exec、cred_totp、cred_audit。主密码只在面板密码框中输入，永不返回给模型；解锁、锁定、记住主密码与审批决定只能由人操作。提供 /cred-status、/cred-lock、/cred-unlock 斜杠命令。需要 Python 3 与 keepassxc-cli；DPAPI 和锁屏检测仅 Windows 支持。不包含浏览器自动填充/自动登录。",
+    "description": "本机内置 Node 凭证 broker（KeePassXC .kdbx）的 DSH 原生凭证工作台。点左侧栏钥匙图标打开：浏览/搜索条目、复制用户名、查看带倒计时环的 TOTP 验证码、在概览里设置凭证库文件路径、可视化编辑访问策略（目标主机白名单、未知主机审批、空闲/睡眠/锁屏自动锁定）、按动作与条目筛选审计日志并校验哈希链、处理审批、撤销「锁定前一直允许」授权、运行自检与一键重启。注册六个只用于执行的工具：cred_status、cred_list、cred_http、cred_exec、cred_totp、cred_audit。主密码只在面板密码框中输入，永不返回给模型；解锁、锁定、记住主密码与审批决定只能由人操作。提供 /cred-status、/cred-lock、/cred-unlock 斜杠命令。不依赖 Python；只需要 keepassxc-cli，DPAPI 和锁屏检测仅 Windows 支持。不包含浏览器自动填充/自动登录。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

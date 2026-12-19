@@ -22,6 +22,9 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
   const [remember, setRemember] = useState(true);
   const [armRemember, setArmRemember] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
+  const [editingVault, setEditingVault] = useState(false);
+  const [vaultPath, setVaultPath] = useState("");
+  const [vaultBusy, setVaultBusy] = useState(false);
   const [recent, setRecent] = useState<AuditRecord[] | null>(null);
   const [recentError, setRecentError] = useState<string | null>(null);
   const alive = useRef(true);
@@ -37,6 +40,8 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
   const unlocked = online && !locked;
   const h = status?.health;
   const policy = status?.policy;
+  const currentVaultPath = (online && typeof h?.database === "string" && h.database) || status?.service?.database || "—";
+  const vaultExists = online ? h?.database_exists === true : status?.service?.databaseExists === true;
   const now = useNow(1000, unlocked);
 
   const loadRecent = useCallback(async () => {
@@ -107,6 +112,28 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
     setBusy("");
   };
 
+  const handleVaultSave = async () => {
+    const next = vaultPath.trim();
+    if (!next) {
+      onToast("error", t.vaultFileLabel);
+      return;
+    }
+    setVaultBusy(true);
+    const r = await api("database-set", { database: next });
+    if (!r.ok) {
+      onToast("error", `${t.vaultFileError}：${r.error || t.defaultErr}`);
+    } else {
+      onToast(
+        "ok",
+        r.restartRequired ? t.vaultFileSavedOffline : r.vaultChanged === false ? t.vaultFileSame : t.vaultFileSaved,
+      );
+      setEditingVault(false);
+      setPassword("");
+    }
+    setVaultBusy(false);
+    await onRefresh();
+  };
+
   if (!status) {
     return (
       <>
@@ -166,9 +193,14 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               </details>
             )}
           </div>
-          {status.service && !status.service.brokerScriptExists && (
+          {status.service && !status.service.engineReady && (
             <div className="kpb-notice error" style={{ marginTop: 12, marginBottom: 0 }}>
-              {t.diagCheckScript}: {status.service.brokerDir}
+              {t.engineMissing}
+            </div>
+          )}
+          {status.service?.configError && (
+            <div className="kpb-notice error" style={{ marginTop: 12, marginBottom: 0 }}>
+              {status.service.configError}
             </div>
           )}
         </div>
@@ -331,6 +363,75 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
           )}
         </div>
       )}
+
+      <div className="kpb-card">
+        <div className="kpb-card-head">
+          <div>
+            <h2 className="kpb-h2">{t.vaultFileTitle}</h2>
+            <div className="kpb-hint" style={{ marginTop: 4 }}>{t.vaultFileHint}</div>
+          </div>
+          {!editingVault && (
+            <button
+              className="kpb-btn small"
+              type="button"
+              disabled={vaultBusy}
+              onClick={() => {
+                setVaultPath(currentVaultPath === "—" ? "" : currentVaultPath);
+                setEditingVault(true);
+              }}
+            >
+              {t.vaultFileChange}
+            </button>
+          )}
+        </div>
+        <div className="kpb-meta-line" style={{ marginTop: 0 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <code style={{ wordBreak: "break-all", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", color: "var(--dsw-alias-label-primary)" }}>
+              {currentVaultPath}
+            </code>
+            <span className="kpb-tag">{vaultExists ? t.vaultFilePresent : t.vaultFileMissing}</span>
+          </div>
+        </div>
+        {editingVault && (
+          <form
+            className="kpb-form"
+            style={{ marginTop: 12 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleVaultSave();
+            }}
+          >
+            <input
+              className="kpb-input"
+              type="text"
+              spellCheck={false}
+              aria-label={t.vaultFileLabel}
+              placeholder={t.vaultFilePlaceholder}
+              value={vaultPath}
+              onChange={(e) => setVaultPath(e.target.value)}
+              autoFocus
+            />
+            <button className="kpb-btn primary" type="submit" disabled={vaultBusy}>
+              {vaultBusy ? <Spinner /> : null}
+              {vaultBusy ? t.vaultFileSaving : t.vaultFileSave}
+            </button>
+            <button
+              className="kpb-btn ghost"
+              type="button"
+              disabled={vaultBusy}
+              onClick={() => {
+                setEditingVault(false);
+                setVaultPath("");
+              }}
+            >
+              {t.cancel}
+            </button>
+          </form>
+        )}
+        {editingVault && !online && (
+          <div className="kpb-hint" style={{ marginTop: 8 }}>{t.vaultFileRestartNote}</div>
+        )}
+      </div>
 
       {status && policy && (
         <div className="kpb-card">

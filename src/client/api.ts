@@ -73,11 +73,14 @@ export interface BridgeStatus {
   grants?: BridgeGrant[];
   pendingApprovals?: number;
   service?: {
-    brokerDir: string;
-    brokerScriptExists: boolean;
+    engine: "node";
+    engineReady: boolean;
     configExists: boolean;
+    configError?: string;
     stateDir?: string;
     tokenExists?: boolean;
+    database?: string | null;
+    databaseExists?: boolean;
   };
 }
 
@@ -141,9 +144,6 @@ export interface Diagnostics {
   health?: BridgeHealth | null;
   error?: string;
   paths?: {
-    brokerDir: string;
-    brokerScript: string;
-    brokerScriptExists: boolean;
     configPath: string;
     configExists: boolean;
     stateDir: string;
@@ -154,8 +154,6 @@ export interface Diagnostics {
     database: string | null;
     databaseExists: boolean;
   };
-  python?: string;
-  pythonAvailable?: boolean;
   port?: number;
   audit?: { ok?: boolean; lines?: number; first_bad?: number | null; error?: string | null } | null;
 }

@@ -3,6 +3,8 @@ import { BrokerClient, type BridgePluginConfig } from "./broker-client";
 import { makeRoutes, bridgeAuthRejection, sameOriginRequest } from "./routes";
 import { registerTools } from "./tools";
 
+export { BrokerClient, resolvePaths } from "./broker-client";
+
 /** Required services for the capabilities this plugin always provides. */
 export const inject = ["tools"];
 
@@ -12,27 +14,18 @@ export const inject = ["tools"];
  * the live values through the getter view built by livePluginConfig().
  */
 export const Config = Schema.object({
-  brokerDir: Schema.string()
-    .description("Directory containing kp-broker.py (default: the bundle's own broker/ directory).")
-    .volatile(),
   brokerConfig: Schema.string()
-    .description("Path to broker config.json (default: <brokerDir>/config.json).")
+    .description("Advanced: explicit broker config.json path (default: <stateDir>/config.json).")
     .volatile(),
   stateDir: Schema.string()
-    .description("Directory for the broker token, DPAPI blob, audit log and broker.log (default: %LOCALAPPDATA%/kp-broker).")
-    .volatile(),
-  python: Schema.string()
-    .description("Python 3 interpreter used to start the broker (default: auto-discovery).")
+    .description("Directory for config.json, the local auth token, DPAPI blob, audit log and broker.log (default: %LOCALAPPDATA%/kp-broker).")
     .volatile(),
   port: Schema.number()
     .description("Broker port override (default: config.json port, or 18765).")
     .volatile(),
-  database: Schema.string()
-    .description("Override the KeePassXC vault path passed to the broker (--database).")
-    .volatile(),
 });
 
-const CONFIG_KEYS = ["brokerDir", "brokerConfig", "stateDir", "python", "port", "database"] as const;
+const CONFIG_KEYS = ["brokerConfig", "stateDir", "port"] as const;
 
 function configValue(value: unknown): unknown {
   const v = value as { get?: () => unknown } | undefined;
@@ -59,7 +52,7 @@ function livePluginConfig(config: unknown): BridgePluginConfig {
  * Host half of dsh-credential-bridge.
  *
  * - Tools: cred_status / cred_list / cred_http / cred_exec / cred_totp / cred_audit.
- *   They call the local Python broker; no tool can reveal a password.
+ *   They call the bundled native Node broker; no tool can reveal a password.
  * - Web routes under /api/dsh-kp-bridge/* for the DSH panel: status, start, unlock,
  *   lock, forget, audit, audit-verify, approvals, approval-decide. Requests are
  *   admitted by DSH's own connection service and must be same-origin POSTs.

@@ -21,15 +21,13 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
       - name: Committed lib/ matches source
         run: git diff --exit-code -- lib
       - run: pnpm test:host
+      - run: pnpm test:broker
       - run: pnpm secret-scan
       - run: pnpm pack-check
       - name: Tag matches package.json version
@@ -64,7 +62,7 @@ jobs:
           set -e
           tar -tzf dsh-credential-bridge-*.tgz > /tmp/pack-files.txt
           cat /tmp/pack-files.txt
-          if grep -E '(^|/)(config\.json|token|master\.dpapi|audit\.log|broker\.log)(\.bak.*|\.tmp.*)?$|\.(kdbx|key|pem|ppk|p12|pfx|jks|keystore|psafe3)$|(^|/)\.env' /tmp/pack-files.txt; then
+          if grep -E '(^|/)(config\.json|token|master\.dpapi|audit\.log|broker\.log)(\.bak.*|\.tmp.*)?$|\.(kdbx|key|pem|ppk|p12|pfx|jks|keystore|psafe3|py|pyc)$|(^|/)\.env' /tmp/pack-files.txt; then
             echo "Refusing to release: tarball contains forbidden files" >&2
             exit 1
           fi

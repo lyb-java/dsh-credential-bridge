@@ -6,216 +6,201 @@
 
 **A credential workbench for DeepSeek Harness (DSH): AI can use secrets, never read them.**
 
-A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `.kdbx` vault in memory and exposes only *usage* operations: list entry metadata, send an HTTP request, run a whitelisted CLI with a password injected, compute a TOTP code, and read/verify the audit log. The model never receives a password. The DSH panel is where a human unlocks, locks, edits policy, approves unknown hosts, and runs diagnostics.
+A native DSH plugin plus a **bundled Node/TypeScript broker**. The broker unlocks a KeePassXC `.kdbx` vault in memory and exposes only *usage* operations: list entry metadata, send an HTTP request, run a whitelisted CLI with an injected password, compute a TOTP code, and read/verify the audit log. The model never receives a password. The DSH panel is where a human unlocks, locks, edits policy, changes the vault file, approves unknown hosts, and runs diagnostics. **No Python runtime is required** — only `keepassxc-cli`.
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.3.3` — verified with DSH 0.3.0-rc.2, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.3.0` is the native DSH integration pass (locale service, Config schema, host artwork/tokens). `0.3.1` fixed the approval countdown's first frame, `0.3.2` fixed the footer's hard-coded broker port and added marketplace screenshots, and `0.3.3` pins release install links and makes the marketplace assets part of the pack gate. See [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.4.0` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.4.0 is the architecture upgrade: the Python broker was rewritten as a TypeScript/Node engine shipped with the plugin; config moved to the per-user state directory with one-time migration of the legacy `broker/config.json`; the UI no longer shows script/Python paths; and Overview now edits the vault file path. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
-Giving an agent a credentials file means giving it every password. Giving it a reusable broker changes the question from "can the model read the vault?" to "what can the model *do* with the vault, within policy and with an audit trail?"
+Giving an agent the password file gives it all passwords. A local broker changes the question from “can the model read the vault?” to “what can the model *use* the vault for, within policy and with an audit trail?”
 
-- **Passwords are use-only**: `cred_http` puts the secret into an auth header inside the broker; `cred_exec` injects `{secret}` into subprocess argv or stdin; the broker redacts secrets (raw, URL-encoded, hex, base64, JSON-escaped, basic-auth header) from everything it returns. No tool returns a password.
-- **Human-in-the-loop unlocks**: master password entry exists only in the DSH panel. It never travels through chat, slash-command text, tool arguments, or session logs. Unlocking, locking, remembering, forgetting, and approval decisions are UI-only actions.
-- **Policy enforcement lives in the broker**, not just the UI: allowed destination hosts, unknown-host approval with timeout default-deny, idle auto-lock, lock-screen/resume auto-lock, lockout after wrong attempts.
-- **Tamper-evident audit**: JSON Lines with `seq` / `prev` / `hash`; `audit verify` reports `first_bad`.
-- **Open source and sanitized**: the repo contains no vault, no SSH private keys, no runtime token, no `master.dpapi`, no audit log and no personal `config.json`. See [`scripts/secret-scan.mjs`](scripts/secret-scan.mjs) and [THREAT_MODEL.md](THREAT_MODEL.md).
+- **Use, never read**: `cred_http` lets the broker place the password in auth headers; `cred_exec` substitutes `{secret}` into child argv or stdin; returned stdout/stderr/headers/body are redacted for the raw password, URL encodings, hex, base64, JSON escaping and Basic headers. No tool returns a password.
+- **Only a human unlocks**: the master password is entered only in the DSH panel password field — never in chat, slash-command text, tool arguments or session logs. Unlocking, locking, remembering/forgetting, approvals and vault-path changes are UI-only.
+- **Policy is enforced in the broker**: destination host allowlists, unknown-host approvals (timeout denies), idle auto-lock, lock-screen/resume auto-lock and failed-unlock lockout.
+- **Verifiable audit**: JSON Lines with `seq / prev / hash`; `audit verify` reports `first_bad` and still verifies hash chains written by the 0.3.x Python broker (preserving numeric lexemes such as `30.0`).
+- **Open-source hygiene**: no vaults, SSH keys, runtime token, `master.dpapi`, audit log or personal `config.json` are committed or packed. See [`scripts/secret-scan.mjs`](scripts/secret-scan.mjs) and [THREAT_MODEL.md](THREAT_MODEL.md) ([中文](THREAT_MODEL.zh-CN.md)).
 
 ## Features in the DSH panel
 
-| Tab | What you get |
+| Tab | What it does |
 |---|---|
-| **Overview** | Running / locked / offline state, unlock box (with "remember master password" on by default), one-click broker start, statistics, remembered-password time, last unlock time and unlock duration, recent activity, policy summary. |
-| **Credentials** | Searchable entry browser (title, username, URL, group path), copy username with "Copied" feedback, per-entry allowed hosts, last-used time and use count. Entries with TOTP configured show the current code and a countdown ring (fetched only while the tab is unlocked; up to 24 entries auto-fetch, others show a button). |
-| **Access policy** | Visual form for `host_enforcement`, unknown-host approval and approval surface (`dsh` vs `tk`), idle auto-lock minutes (default 30; `0` = off), lock-on-lock-screen and lock-on-resume toggles, plus per-entry `entry_hosts` tags with add/remove. Saving asks for confirmation, writes `config.json` atomically (keeps a `.bak`), and hot-reloads the broker without dropping the unlocked vault. |
-| **Audit log** | Filter by action and entry name, relative timestamps with absolute tooltip, "Load more" (40 → 200), and hash-chain verification with timestamp. |
-| **Approvals & grants** | Pending approval requests with countdown ring and decisions, "until lock" grants with one-click revoke, and decided history (once / until-lock / deny / timeout). The frame-wide approval card appears anywhere in DSH, uses Esc = deny, focuses the card (not an allow button), announces itself with a best-effort beep/desktop notification, and auto-denies on timeout or when the vault locks. |
-| **Diagnostics** | Self-check of broker state, script/config/token/vault files, DPAPI blob, Python interpreter used to launch the broker, and audit-chain verification. "Restart broker" with confirmation re-reads config and auto-unlocks from DPAPI when available. |
+| **Overview** | Running / locked / offline states; unlock form (remember with DPAPI checked by default); start broker; entry count, uptime, unlock method, last-unlock/remembered times; a **Vault file** card showing the current `.kdbx` path and existence with a “Change path” form; recent activity; policy summary. Switching the vault locks immediately, clears long-lived grants and the old DPAPI binding, and requires the new vault's master password. If the broker is offline, the path is saved for the next start. |
+| **Credentials** | Searchable metadata list with copy-username feedback, allowed hosts, last used / use count, and TOTP codes with a countdown ring when configured. |
+| **Policy** | Visual form: host allowlist off/enforce, unknown-host approvals, approval surface (DSH card / desktop dialog), idle auto-lock (default 30 min, 0=off), lock-screen and resume auto-lock, per-entry host tags. Saves atomically with `.bak` and hot-reloads without losing the unlocked state. The vault path is intentionally edited from Overview instead. |
+| **Audit** | Action/entry filters, relative and absolute time hints, load more, and hash-chain verification with timestamp. |
+| **Approvals** | Pending requests, allow once / until lock / deny, revocable until-lock grants, and decided history. The global overlay handles approvals on any DSH page (Esc denies, focus on the card, never on Allow; timeout or lock auto-denies). |
+| **Diagnostics** | Broker runtime status, lock state and entry count, vault file, DPAPI remembered state and audit-chain checks. It deliberately does not display launcher script, Python or token paths. Confirmed “Restart broker” re-reads config and auto-unlocks from DPAPI when available. |
 
-Sidebar key icon carries a status dot: green = unlocked, amber = locked, red = pending approval, grey = offline.
+The sidebar key icon carries a status dot: green=unlocked, amber=locked, red=pending approval, grey=offline.
 
 ### Human slash commands
 
-- `/cred-status` — report lock state / entry count.
-- `/cred-lock` — lock the vault immediately.
-- `/cred-unlock` — explain how to unlock; it deliberately **does not accept a master password in command text**. Open the sidebar panel's password field instead.
+- `/cred-status` — lock state and entry count.
+- `/cred-lock` — lock now.
+- `/cred-unlock` — points to the sidebar panel; **never accepts a master password in command text**.
 
 ## Tools exposed to the model
 
-These six tools are usage-only; none can return a password, private key, or TOTP seed.
+All are usage-only; none returns passwords, private keys or TOTP seeds.
 
 | Tool | Purpose |
 |---|---|
-| `cred_status` | Lock state, entry count, whether DPAPI remembers the master password, policy summary. |
-| `cred_list` | Search/list entries as `path | username | url` triples only. |
-| `cred_http` | **Preferred for HTTP(S)**: broker sends the request itself; password goes into an auth header or `{secret}`/`{username}` placeholders in headers/body; response is redacted. Redirects are off by default; with `follow_redirects=true` only same-host, non-downgrading redirects are followed. |
-| `cred_exec` | Whitelisted CLI (`curl`, `ssh`, `mysql`, `psql`, `sqlcmd`): `argv[0]` must be the bare command name (never a path; the broker resolves the executable); `{secret}` in argv or `stdin_secret=true`; output redacted. curl targets (including scheme-less URLs) are strictly parsed; proxy/redirect/destination-rewrite options and ssh jump options are denied; mysql/psql defaults and DSN hosts are policy-checked; when policy is active and no destination can be determined, the call fails closed. |
-| `cred_totp` | Current 6–8 digit TOTP code and seconds remaining; never the seed. (The code enters model context — short-lived, but visible to the agent when this tool is explicitly used.) |
-| `cred_audit` | Tail the hash-chained audit log or verify the chain. |
+| `cred_status` | Lock state, entry count, DPAPI remembered flag, policy summary. |
+| `cred_list` | Search/list entries with metadata (`path/username/url`, hosts, usage counts). |
+| `cred_http` | **Preferred HTTP(S) path**: the broker sends the request, inserts the secret into auth headers or `{secret}`/`{username}` placeholders in headers/body, and redacts the response. Redirects are off by default; `follow_redirects=true` only allows same-host non-downgrade redirects. |
+| `cred_exec` | Allowlisted commands (`curl/ssh/mysql/psql/sqlcmd`): `argv[0]` must be a bare command key resolved by the broker to a trusted executable; `{secret}` substitution or `stdin_secret=true`; redacted output. Curl destinations (including scheme-less URLs) are strictly parsed; proxy/redirect/target-rewrite options and ssh jump/config options are denied; mysql/psql default hosts and DSN hosts go through policy; fail-closed when enforcing and no destination can be determined. |
+| `cred_totp` | Current 6–8 digit TOTP and seconds remaining; seed never returned. The code does enter model context briefly when explicitly requested. |
+| `cred_audit` | Audit tail or hash-chain verification (reports `first_bad`). |
 
-Master-password unlock/lock/remember/forget and approval decisions are **not** tools; the agent cannot grant itself authority.
+Unlocking, locking, remember/forget, approval decisions and vault-path changes are **not tools** — the AI cannot authorize itself.
 
 ## Requirements
 
 - DeepSeek Harness with bundle support (`>=0.3.0-rc.2 <0.4.0`).
-- Node.js 22+ for building the plugin (pnpm 11).
-- Python 3.10+ (3.12+ tested) for the broker; standard library only.
-- KeePassXC CLI 2.7+ on `PATH`, or an absolute path in `config.json:keepassxc_cli`.
-- Windows for DPAPI quick-unlock and lock-screen/resume detection. Other platforms can use manual unlock; they skip DPAPI and Windows-only watchers.
-- DSH plugin peer packages `@deepseek-ai/dsh-tools`, `@deepseek-ai/schemastery` and `react` are resolved by DSH at runtime.
+- Node.js 22+ (DSH desktop carries its Electron/Node runtime; build/dev uses pnpm 11).
+- KeePassXC CLI 2.7+ on `PATH`, or an absolute path in config `keepassxc_cli`.
+- **No Python required.**
+- Windows enables DPAPI quick unlock and lock-screen/resume detection; other platforms support manual unlock without those Windows-only features.
+- Peer dependencies `@deepseek-ai/dsh-tools`, `@deepseek-ai/schemastery` and `react` are resolved by the DSH runtime.
 
 ## Quick start
 
 ### Install from a release (recommended, no build)
 
-1. In DeepSeek Harness open **Plugins → Add plugin**.
-2. Paste the release tarball URL `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.3.3/dsh-credential-bridge-0.3.3.tgz`, or install the local checkout directory for development.
-3. Enable **Credential bridge** (`dsh-credential-bridge`). Its bundle page shows the detail image and the source location.
-4. Copy `broker/config.example.json` to `broker/config.json` inside the installed package (or your checkout), set `database` and `keepassxc_cli`, then let the panel start the broker.
-5. Open **Credential bridge** in the sidebar and unlock.
+1. Open **Plugins → Add plugin** in DeepSeek Harness.
+2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.0/dsh-credential-bridge-0.4.0.tgz` (or use a local checkout for development).
+3. Enable **Credential bridge** (`dsh-credential-bridge`).
+4. Open **Credential bridge** in the sidebar. On first run the plugin creates `%LOCALAPPDATA%/kp-broker/config.json`; a legacy `<package>/broker/config.json` is copied there once during migration.
+5. If the vault path is not set, use **Overview → Vault file → Change path**, enter the absolute `.kdbx` path and save. This works even while the broker is offline. Set an absolute `keepassxc_cli` in `config.json` if it is not on `PATH`.
+6. Start the broker, unlock with the master password, and leave “Remember master password” checked for DPAPI auto-unlock.
 
-The Host `Config` schema declares six optional, volatile row fields: `brokerDir`, `brokerConfig`, `stateDir`, `python`, `port`, `database`. They can be set in the profile's `cordis.patch.yml` row `config:` or through the config editor; defaults and environment fallbacks are listed below.
+The Host `Config` schema has three optional volatile row fields: `brokerConfig` (advanced explicit config path), `stateDir` and `port`. The vault path is stored in the broker config via the panel, not duplicated in plugin Config.
 
 ### From a local checkout
-
-### 1. Clone and build
 
 ```bash
 git clone https://github.com/lyb-java/dsh-credential-bridge.git
 cd dsh-credential-bridge
 pnpm install
-pnpm build          # writes lib/index.js + lib/client.js
+pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 ```
 
-### 2. Configure the broker
+### Configuration reference
 
-`broker/config.json` is **gitignored** and never shipped. Start from the safe example:
+User config defaults to `%LOCALAPPDATA%/kp-broker/config.json` (state directory can be overridden with plugin `stateDir` or `KP_STATE_DIR`). `broker/config.example.json` is a template; do not keep runtime config inside the repo or installed package.
+
+- `database` — KeePassXC vault. Prefer **Overview → Change path** (validates `.kdbx/.kdb4`, existence and non-empty). The sample default `~/.kp-bridge/vault.kdbx` is a placeholder.
+- `keepassxc_cli` — `keepassxc-cli` on `PATH` or an absolute path.
+- `index_file`, `host`, `port` — optional.
+- Runtime state in the same directory: `token`, `master.dpapi`, `audit.log`, `broker.log`; none are committed or packed.
+- Relative paths resolve against the config directory; `paths_root` or `KP_WORKSPACE_ROOT` changes the base.
+- Environment fallbacks: `KP_BROKER_CONFIG`, `KP_STATE_DIR`, `KP_PORT`, `KP_HOST`. `KP_BROKER_DIR` is only used to locate a legacy config during migration.
+
+The template enables strict host allowlisting, DSH approvals for unknown hosts, 30-minute idle lock and lock-screen/resume auto-lock.
+
+### Start the broker / CLI
 
 ```bash
-cp broker/config.example.json broker/config.json    # PowerShell: Copy-Item
+# Recommended: click "Start broker" in the DSH panel.
+# Manual start (usually unnecessary once config.json exists):
+node lib/broker.js --config "%LOCALAPPDATA%/kp-broker/config.json"
 ```
 
-Edit at least:
-
-```jsonc
-{
-  "database": "~/.kp-bridge/vault.kdbx",     // your own KeePassXC database; ~ and env vars are expanded
-  "keepassxc_cli": "keepassxc-cli",          // or an absolute path, e.g. C:/Program Files/KeePassXC/keepassxc-cli.exe
-  "index_file": "~/.kp-bridge/index.md",
-  "port": 18765,
-  "host": "127.0.0.1"
-}
-```
-
-The example enables strict host enforcement, unknown-host approval inside DSH, 30-minute idle lock, and lock-on-lock-screen/resume. Tune them from the panel once your entries' URLs are populated.
-
-Runtime state lives in `%LOCALAPPDATA%/kp-broker` on Windows (or `$XDG`-style `~/AppData/Local/kp-broker` fallback via `os.homedir()`; override with `KP_STATE_DIR`): `token`, `master.dpapi`, `audit.log`, `broker.log`. None of these belong in git.
-
-Path resolution for relative paths in `config.json` is relative to the config file's directory by default; `"paths_root": ".."` or `KP_WORKSPACE_ROOT` can point elsewhere. `~` and environment variables are expanded. `keepassxc_cli` may be a bare command name resolved via `PATH`.
-
-### 3. Start the broker
+If a DPAPI-remembered master password exists the broker auto-unlocks at startup; otherwise it stays locked for the panel. The native Node CLI talks to the same loopback API:
 
 ```bash
-python broker/kp-broker.py --config broker/config.json
-# or let the DSH panel's "Start broker" button run it in the background
+node lib/kp.js status
+node lib/kp.js unlock --remember
+node lib/kp.js lock
+node lib/kp.js forget
+node lib/kp.js list
+node lib/kp.js http "<entry>" https://api.example.com/me --auth bearer
+node lib/kp.js totp "<entry>"
+node lib/kp.js audit verify
+node lib/kp.js autostart on|off|status   # optional Windows login shortcut
 ```
 
-On first start it asks for the KeePassXC master password. For normal use unlock from the DSH panel and leave "Remember the master password" checked to store a DPAPI-protected copy (Windows, bound to your Windows user and this vault path). You can also use the CLI:
+Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. The legacy `python kp.py ...` client still works against the same HTTP API, but new installs need no Python.
 
-```bash
-python broker/kp.py status
-python broker/kp.py unlock --remember
-python broker/kp.py lock
-python broker/kp.py forget
-python broker/kp.py search github
-python broker/kp.py http "<entry>" https://api.example.com/me --auth bearer
-python broker/kp.py totp "<entry>"
-python broker/kp.py audit verify
-```
+### Install the plugin from this checkout
 
-### 4. Install the DSH plugin from this checkout
+Use the DSH **Plugins** manager with the local bundle directory, enable `dsh-credential-bridge`, then open the sidebar key icon. A linked dev profile uses `"dsh-credential-bridge": "link:<checkout>"`.
 
-In DeepSeek Harness, open the **Plugins** manager and install the local bundle from the cloned directory; enable `dsh-credential-bridge`, then open **凭证桥 / Credential bridge** in the sidebar.
+- Config: `%LOCALAPPDATA%/kp-broker/config.json` (or `KP_BROKER_CONFIG` / plugin `brokerConfig`)
+- State directory: `%LOCALAPPDATA%/kp-broker` (or `KP_STATE_DIR` / plugin `stateDir`)
+- Runtime: `<package>/lib/broker.js` launched by the current Node/Electron runtime (no Python)
+- Port: config `port`, or plugin `port` / `KP_PORT`
 
-For a linked local profile (the way this repo is developed), the profile dependency is `"dsh-credential-bridge": "link:<path-to-clone>"` and the bundle name is `dsh-credential-bridge`. The plugin row id is `dsh-credential-bridge` and its defaults are:
-
-- broker directory: `<package root>/broker`
-- config: `<brokerDir>/config.json`
-- state dir: `%LOCALAPPDATA%/kp-broker` (or `KP_STATE_DIR`)
-- Python: auto-discovered (`config.python` → `KP_PYTHON` → `where`/`py -0p`/PATH, skipping the Microsoft Store stub); set it explicitly if discovery fails.
-- port: `config.port` in `broker/config.json`
-
-Plugin row config is optional and can override `brokerDir`, `brokerConfig`, `stateDir`, `python`, `port`, `database` (passed as `--database`). Environment fallbacks: `KP_BROKER_DIR`, `KP_BROKER_CONFIG`, `KP_STATE_DIR`, `KP_PYTHON`, `KP_PORT`.
-
-After changing **Host** code (`src/*.ts`, `lib/index.js`) reload the plugin; after changing **Client** code (`src/client/*`, `lib/client.js`) refresh/reopen the DSH page as needed.
+Reload the plugin after changing Host/`lib/index.js`; rebuild Client/`lib/client.js` and refresh/reopen the DSH page after UI changes.
 
 ## Broker HTTP API (loopback only)
 
-All endpoints require `Authorization: Bearer <token>` from the state directory, reject browser `Origin` headers, and bind loopback by default.
+Every call requires `Authorization: Bearer <token>` from the state directory; requests with a browser `Origin` are rejected; binds loopback by default.
 
-| Method | Path | Notes |
+| Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | Version, lock state, entry count, remembered/unlock timestamps, idle setting. |
-| GET | `/list`, `/search?q=` | Metadata only (`path`, `title`, `username`, `url`, `has_totp`, `allowed_hosts`, `last_used`, `use_count`); no notes/passwords/TOTP seeds. |
-| GET | `/totp?entry=` | Current TOTP code and remaining seconds. Audited. |
-| POST | `/http` | Auth none/bearer/basic; header/body placeholders; host policy; redacted response. |
-| POST | `/exec` | Whitelisted command with `{secret}` or stdin; `argv[0]` is a key resolved to a trusted executable; strict target parsing + fail-closed host policy; redacted stdout/stderr. |
-| POST | `/unlock`, `/lock`, `/forget` | Lock state and DPAPI remembered copy. |
-| GET | `/policy` | Live policy/security snapshot + until-lock grants. |
-| POST | `/policy` | Whitelisted policy/security fields only; validates, backs up, writes atomically, hot-reloads. Never edits vault paths. |
-| GET | `/approvals` | Pending queue, decided history (last 30), until-lock grants. |
-| POST | `/approvals/decide` | `once` / `until_lock` / `deny`. |
-| POST | `/grants/revoke` | Revoke an until-lock grant. |
+| GET | `/health` | Version, lock state, entry count, remembered/unlocked times, idle lock setting. |
+| GET | `/list`, `/search?q=` | Metadata only (`path/title/username/url/has_totp/allowed_hosts/last_used/use_count`); no notes, passwords or TOTP seeds. |
+| GET | `/totp?entry=` | Current TOTP code and seconds remaining (audited). |
+| POST | `/http` | Auth none/bearer/basic; header/body placeholders; host policy; response redaction; same-host redirects only. |
+| POST | `/exec` | Allowlisted command + `{secret}` or stdin; `argv[0]` is a command key; strict destination parsing + fail-closed policy; redacted stdout/stderr. |
+| POST | `/unlock`, `/lock`, `/forget` | Vault lock state and DPAPI remembered copy. |
+| POST | `/database` | Change the vault path (human panel only): validates, backs up and atomically writes config, locks immediately, clears grants and the DPAPI binding, rebuilds the Vault. The host can persist offline. |
+| GET | `/policy` | Live policy/security snapshot plus until-lock grants. |
+| POST | `/policy` | Whitelisted policy/security fields only; validates, backs up, atomically writes and hot-reloads; never changes the vault path. |
+| GET | `/approvals` | Pending queue, recent decided history and grants. |
+| POST | `/approvals/decide` | `once / until_lock / deny`. |
+| POST | `/grants/revoke` | Revoke until-lock grants. |
 | GET | `/audit?tail=&action=&entry=` | Filtered audit tail (max 1000). |
 | POST | `/audit/verify` | Recompute the whole hash chain. |
 | POST | `/index` | Rebuild the metadata-only Markdown index. |
-| POST | `/mkdir`, `/add`, `/edit`, `/attach` | Optional broker-side writes (gated by `write.enabled`). Not exposed as DSH tools. |
-| POST | `/ssh-load`, `/ssh-clear`, GET `/ssh-list` | Load/clear/list keys in the OpenSSH agent; private keys are only materialized as a transient file and overwritten. Not exposed as DSH tools. |
-| POST | `/shutdown` | Graceful stop (used by the panel's restart). |
+| POST | `/mkdir`, `/add`, `/edit`, `/attach` | Optional write endpoints (gated by `write.enabled`), not exposed as DSH tools. |
+| POST | `/ssh-load`, `/ssh-clear`; GET `/ssh-list` | Load/clear/list OpenSSH agent keys; private keys go to a temp file and are overwritten before deletion. Not exposed as DSH tools. |
+| POST | `/shutdown` | Graceful exit (panel restart). |
 
-## Broker configuration reference
+## Configuration fields
 
-`config.example.json` documents every field. Key sections:
-
-- `database`, `keepassxc_cli`, `index_file`, `host`, `port`: paths and loopback address.
-- `exec`: command allowlist, denied flags/substrings, timeout. Denied examples include `-v`, `--trace`, `--libcurl`, `-K`, `-E`, and `ProxyCommand`-style hooks. Independently of config, curl proxy/redirect/rewrite options (`-x/--proxy`, `-L/--location*`, `--connect-to`, `--resolve`, unix-socket variants, …) and ssh `-J/--jump` are always denied, and `argv[0]` paths are rejected.
-- `security`: `idle_lock_minutes` (default 30; 0 disables), `auto_unlock`, `require_hello` (optional Windows Hello; currently hardware/PIN dependent), `lock_on_lock_screen`, `lock_on_resume`, unlock attempt limit/lockout seconds.
-- `policy`: `host_enforcement` (`off`/`enforce`), `approve_unknown_hosts`, `approval_mode` (`dsh`/`tk`), `approval_timeout_sec` (5–600), `entry_hosts` (`{ "entry path or title": ["api.example.com"] }`), `default_allow_hosts`.
+- `exec`: command allowlist, denied flags/substrings, timeout. `-v`, `--trace`, `--libcurl`, `-K`, `-E`, `ProxyCommand` etc. are denied by default. Independently of config, curl proxy/redirect/target-rewrite options and ssh `-J/--jump` are always denied and `argv[0]` paths are rejected; mysql/psql/sqlcmd default hosts, DSN hosts and config-redirect options are checked too.
+- `security`: `idle_lock_minutes` (default 30; 0=off), `auto_unlock`, `require_hello` (optional Windows Hello), `lock_on_lock_screen`, `lock_on_resume`, failed-unlock threshold and lockout seconds.
+- `policy`: `host_enforcement` (`off`/`enforce`), `approve_unknown_hosts`, `approval_mode` (`dsh`/`tk`), `approval_timeout_sec` (5–600), `entry_hosts`, `default_allow_hosts`.
 - `http`: timeout and max response bytes.
 - `ssh`: `ssh-add`/`ssh` paths and agent lifetime.
-- `paths_root` (optional): base for relative paths.
+- `paths_root` (optional): relative-path base.
 
-`config.json.bak` is overwritten by each policy save. It can contain private paths, so it is gitignored too.
+Saving policy or vault path refreshes `config.json.bak`; it may contain private paths and is gitignored, never packed.
 
 ## Development & tests
 
 ```bash
 pnpm typecheck          # tsc --noEmit
-pnpm build              # esbuild: lib/index.js + lib/client.js
-pnpm test:host          # Host route contract tests + tool smoke
-pnpm secret-scan        # fails on vaults, keys, tokens, private-key blocks, personal paths
-pnpm test:broker        # Windows integration suite; set KP_KEEPASSXC_CLI if not on PATH
+pnpm build              # esbuild: lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
+pnpm test:host          # Host route contract + Config schema + tool smoke
+pnpm secret-scan        # vaults, keys, tokens, personal paths, legacy Python artifacts
+pnpm test:broker        # Node unit tests + Windows/KeePassXC integration (temp vault/port)
+pnpm test               # everything (Windows integration auto-skips on Linux)
 ```
 
-`pnpm test` runs host tests, tool smoke and the secret scan. The broker suite (`tests/test_kp_v2.py`) creates a throwaway `keepassxc-cli` vault in a temp directory, uses a temp state dir and a temp loopback echo server, and never touches a real vault or the production port. It covers list/redaction, host policy, HTTP capability, TOTP error, CLI, audit tamper localization, approvals/grants/history, idle/session locks, config policy save/reload, lock/unlock, DPAPI remember/auto-unlock/forget, lockout and parse export metadata.
+`tests/broker.test.mjs` covers list/redaction, host policy, HTTP capability and redirect limits, TOTP errors, the Node CLI, audit hash verification (including legacy Python float spelling and tamper localization), approvals/grants/history, idle/session locks, policy save/hot reload, lock/unlock, DPAPI remember/auto-unlock/forget, lockout, XML export metadata parsing and **vault-path switching (lock, DPAPI clear, backup, invalid-path rejection)**. All tests use a throwaway vault, temp state directory and temp loopback ports; never the real vault or port 18765.
 
-CI runs plugin/type/tests/secret scan on Ubuntu, and the Windows broker suite on `windows-latest` with KeePassXC installed.
+CI runs type/build/unit/secret-scan/pack-check on Ubuntu, and the full broker integration suite on Windows with KeePassXC installed.
 
 ## Limitations
 
-- **Windows-first extras**: DPAPI remember/auto-unlock and lock-screen/resume watchers are Windows-only (non-Windows: manual unlock, no DPAPI). Lock-screen detection is best-effort; sleep detection compares wall-clock vs monotonic gap. Test the behaviour on your machine.
-- **Not a general password manager UI**: no vault editing from the DSH panel. Broker write/SSH endpoints exist for compatibility; they are not exposed as model tools.
-- **No browser autofill or automatic web login.** `cred_http` handles API auth; web login with SMS/QR/CAPTCHA remains a human step. This is a deliberately separate future project.
-- **Redaction is a policy boundary, not a proof.** The broker only allows whitelisted commands/targets and returns redacted output, but an agent that can run arbitrary code with access to the broker's token file is outside the threat model. See [THREAT_MODEL.md](THREAT_MODEL.md).
-- **Approvals are polled** (overlay: 4s idle / 1s while a card is waiting; approvals tab: 2s while open; paused while the page is hidden); there is no SSE. If no DSH page is open, pending approvals auto-deny at timeout.
-- **TOTP codes enter model context when `cred_totp` is called** (short-lived); the panel displays codes locally for the human user.
-- **Audit hash chain is tamper-evident, not external notarization**: someone with write access to both the log and broker code can rewrite the whole chain. Verification catches edits/truncations that don't recompute the chain.
-- **Same-user process isolation is out of scope**: DPAPI and the token file protect against other Windows users/offline disk reads; a same-user process can read the token file and memory, or attach a debugger. Full isolation needs a separate OS account/VM. See [SECURITY.md](SECURITY.md).
+- **Windows-only enhancements**: DPAPI remember/auto-unlock and lock-screen detection (other platforms use manual unlock). Lock-screen detection is best-effort via a persistent PowerShell watcher; resume detection uses wall-clock vs monotonic drift.
+- **Not a general vault editor**: the DSH panel does not edit entries; broker write/SSH endpoints remain for compatibility and are not model tools.
+- **No browser autofill / web auto-login**: `cred_http` covers API auth; web logins with SMS/QR/CAPTCHA still need a human. Deliberately left for a future project.
+- **Redaction is a policy boundary, not a proof**: the broker restricts commands/destinations and redacts results; an agent able to run arbitrary code and read the broker token file is outside the threat model. See [THREAT_MODEL.md](THREAT_MODEL.md).
+- **Approvals use polling** (overlay: 4s idle / 1s when pending; approvals tab 2s; hidden pages pause), no SSE; with no DSH page open, unknown-host requests auto-deny on timeout.
+- **`cred_totp` codes enter model context** briefly; panel TOTP codes are local-only.
+- **Audit hash chain detects tampering, it is not notarization**: someone who can rewrite both logs and broker code can rebuild the chain; verify catches edits/truncation without recomputation.
+- **Same-user process isolation is out of scope**: DPAPI and the token file block other Windows users / offline copies; same-user processes can read the token and debug memory. Strong isolation needs another OS account or VM. See [SECURITY.md](SECURITY.md).
+- **Desktop approval dialog (`tk` mode)** relies on Windows PowerShell WinForms; unsupported hosts fail closed.
 
 ## Security
 
-Please read [SECURITY.md](SECURITY.md) and [THREAT_MODEL.md](THREAT_MODEL.md). Never open public issues with real credentials, vault paths, screenshots containing secrets, or audit logs. Report vulnerabilities through GitHub private vulnerability reporting.
+Read [SECURITY.md](SECURITY.md) and [THREAT_MODEL.md](THREAT_MODEL.md). Do not post real credentials, private vault paths, screenshots with secrets or audit logs in public issues; report vulnerabilities privately via GitHub.
 
 ## License
 

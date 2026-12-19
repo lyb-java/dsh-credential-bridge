@@ -21,28 +21,25 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
       - name: Committed lib/ matches source
         run: git diff --exit-code -- lib
       - run: pnpm test:host
+      - name: Broker engine unit tests (integration skipped on Linux)
+        run: pnpm test:broker
       - run: pnpm secret-scan
       - run: pnpm pack-check
-      - name: Python syntax check (broker)
-        run: python -m py_compile broker/*.py
 
   broker:
-    name: Broker integration (Windows + KeePassXC)
+    name: Node broker integration (Windows + KeePassXC)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
+          node-version: 22
       - name: Install KeePassXC
         run: choco install keepassxc -y --no-progress
       - name: Locate keepassxc-cli
@@ -59,4 +56,4 @@ jobs:
           Write-Host "Using $found"
           "KP_KEEPASSXC_CLI=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run broker regression suite
-        run: python tests/test_kp_v2.py -v
+        run: node --test tests/broker.test.mjs

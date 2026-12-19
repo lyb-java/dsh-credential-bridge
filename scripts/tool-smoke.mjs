@@ -16,7 +16,7 @@ const entry = [
   `import { registerTools } from ${JSON.stringify(path.join(root, "src/tools.ts"))};`,
   "const tools = new Map();",
   "const ctx = { tools: { register(t) { tools.set(t.name, t); return () => {}; } }, effect(fn) { return fn(); } };",
-  `registerTools(ctx, new BrokerClient({ brokerDir: ${JSON.stringify(path.join(root, "broker"))} }));`,
+  `registerTools(ctx, new BrokerClient({ stateDir: ${JSON.stringify(path.join(tmp, "state"))} }));`,
   "const out = { registered: [...tools.keys()] };",
   "const call = async (name, args) => { try { out[name] = await tools.get(name).execute(args, {}); } catch (e) { out[name] = 'THREW: ' + String(e); } };",
   "await call('cred_status', {});",

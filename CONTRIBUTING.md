@@ -4,9 +4,9 @@ Thanks for helping improve `dsh-credential-bridge`.
 
 ## Ground rules
 
-1. **Never commit secrets or secret-bearing files.** No real or synthetic vault files, SSH keys, tokens, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, or `broker/config.json`. Tests must use throwaway vaults in temp directories (see `tests/test_kp_v2.py`). Run `pnpm secret-scan` and inspect `git status --short` / `git diff --cached --stat` before every commit.
+1. **Never commit secrets or secret-bearing files.** No real or synthetic vault files, SSH keys, tokens, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, or `config.json`. Tests must use throwaway vaults in temp directories (see `tests/broker.test.mjs`). Run `pnpm secret-scan` and inspect `git status --short` / `git diff --cached --stat` before every commit.
 2. **Keep the core invariant**: no model-facing tool returns a master password, entry password, SSH private key or TOTP seed. Unlock/lock/remember/forget and approval decisions must remain UI-only (not tools, not slash-command arguments). If a change touches these boundaries, explain the threat-model impact in the PR and update `THREAT_MODEL.md`.
-3. **Broker policy must be enforced in the broker**, not only hidden in the UI. The DSH Host is a forwarding layer; clients such as `kp.py` are outside it.
+3. **Broker policy must be enforced in the broker**, not only hidden in the UI. The DSH Host is a forwarding layer; clients such as `lib/kp.js` (and the legacy `kp.py` HTTP client) are outside it.
 4. Do not weaken redaction, host policy, timeout-default-deny, or token/auth checks for convenience. New capabilities need explicit policy and audit coverage.
 5. Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:` …). Keep PRs focused.
 
@@ -26,9 +26,9 @@ KP_KEEPASSXC_CLI="C:/Program Files/KeePassXC/keepassxc-cli.exe" pnpm test:broker
 
 - `src/*.ts`: Host half (tools, same-origin routes, broker client). Rebuild `lib/index.js` with `pnpm build`.
 - `src/client/*`: React UI. Rebuild `lib/client.js` with `pnpm build`.
-- `broker/`: Python 3 standard-library broker, CLI and Windows helpers. No third-party Python dependencies; `keepassxc-cli` is the only external runtime tool.
+- `src/broker/*`, `src/shared/state.ts`: native TypeScript/Node broker engine, CLI and Windows helpers (PowerShell snippets embedded in `win.ts`). No third-party runtime dependencies; `keepassxc-cli` is the only external runtime tool. Bundled to `lib/broker.js` and `lib/kp.js`. `broker/` only keeps `config.example.json`.
 - `tests/host-routes.test.mjs`: fake-client contract tests for Host routes/auth helpers.
-- `tests/test_kp_v2.py`: Windows broker integration suite using a temp vault, temp state dir, temp loopback echo server and a free port. It must never touch a real vault or port 18765.
+- `tests/broker.test.mjs`: broker engine unit tests plus Windows/KeePassXC integration suite using a temp vault, temp state dir, temp loopback echo server and a free port. It must never touch a real vault or port 18765.
 
 ## Adding a feature checklist
 
@@ -43,7 +43,7 @@ KP_KEEPASSXC_CLI="C:/Program Files/KeePassXC/keepassxc-cli.exe" pnpm test:broker
 ## Code style
 
 - TypeScript strict; no new runtime dependencies unless necessary (the client is bundled with React/DSh externals; `lib/` is intentionally tracked for DSH installs).
-- Python 3.10+ typing-friendly, standard library only, no silent `except Exception: pass` around security decisions.
+- Native broker modules use Node built-ins only (bundled by esbuild), strict TypeScript, and no silent swallowing around security decisions. Windows integration uses PowerShell only for OS APIs (DPAPI / WinForms / user32 lock-screen probe), invoked with `-EncodedCommand` and secrets over stdin.
 - UI follows DSH theme tokens (`--dsw-alias-*`); no literal theme colors; labels go through `i18n.ts` (zh/en); maintain keyboard access and reduced-motion behavior.
 - Commit `lib/` updates together with `src/` changes so linked installs work without a separate build step.
 

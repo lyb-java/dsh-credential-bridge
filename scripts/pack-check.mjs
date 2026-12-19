@@ -29,13 +29,15 @@ const forbidden = [
   /(^|\/)\.env(\.|$)/i,
   /(^|\/)__pycache__\//i,
   /\.pyc$/i,
+  /\.py$/i,
   /\.(kdbx|key|keyx|pem|ppk|p12|pfx|jks|keystore|psafe3)$/i,
 ];
 const violations = files.filter((f) => forbidden.some((re) => re.test(f)));
 const required = [
   "lib/index.js",
   "lib/client.js",
-  "broker/kp-broker.py",
+  "lib/broker.js",
+  "lib/kp.js",
   "broker/config.example.json",
   "docs/DETAIL.md",
   "docs/DETAIL.zh.md",
@@ -46,6 +48,8 @@ const required = [
   "docs/screenshots/credentials-light.png",
   "docs/screenshots/approval-card.png",
   "tests/host-routes.test.mjs",
+  "tests/runtime.test.mjs",
+  "tests/broker.test.mjs",
 ];
 const missing = required.filter((f) => !files.includes(f));
 if (violations.length || missing.length) {

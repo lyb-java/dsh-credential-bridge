@@ -4,16 +4,21 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  atomicWriteConfig,
+  expandVars,
+  normalizeVaultPath,
+  readJsonFile as readConfigJson,
+  resolveConfig,
+  resolveStateDir,
+  validateVaultPath,
+} from "./shared/state";
 
 /** Plugin row config (all optional; environment variables are fallbacks). */
 export interface BridgePluginConfig {
-  brokerDir?: string;
   brokerConfig?: string;
   stateDir?: string;
-  python?: string;
   port?: number;
-  /** Override the vault path passed to the broker (`--database`). */
-  database?: string;
 }
 
 export interface BrokerCall {
@@ -25,10 +30,10 @@ export interface BrokerCall {
 }
 
 export interface BridgePaths {
-  brokerDir: string;
   configPath: string;
   stateDir: string;
   brokerScript: string;
+  configError?: string;
 }
 
 const PACKAGE_ROOT = (() => {
@@ -39,15 +44,25 @@ const PACKAGE_ROOT = (() => {
   }
 })();
 
-/** Default layout of this repository: <package root>/broker/kp-broker.py. */
-const DEFAULT_BROKER_DIR = path.join(PACKAGE_ROOT, "broker");
-
 export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
-  const brokerDir = cfg.brokerDir || process.env.KP_BROKER_DIR || DEFAULT_BROKER_DIR;
-  const configPath = cfg.brokerConfig || process.env.KP_BROKER_CONFIG || path.join(brokerDir, "config.json");
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-  const stateDir = cfg.stateDir || process.env.KP_STATE_DIR || path.join(localAppData, "kp-broker");
-  return { brokerDir, configPath, stateDir, brokerScript: path.join(brokerDir, "kp-broker.py") };
+  const stateDir = resolveStateDir(cfg.stateDir);
+  const brokerScript = path.join(PACKAGE_ROOT, "lib", "broker.js");
+  try {
+    // Migrate the pre-0.4 <package>/broker/config.json once into the per-user
+    // state directory; for a fresh install create the default config.json.
+    const resolved = resolveConfig({
+      explicitConfig: cfg.brokerConfig,
+      stateDir: cfg.stateDir,
+      packageRoot: PACKAGE_ROOT,
+    });
+    return { configPath: resolved.configPath, stateDir: resolved.stateDir, brokerScript };
+  } catch (e: any) {
+    const explicit = cfg.brokerConfig || process.env.KP_BROKER_CONFIG;
+    const configPath = explicit
+      ? path.resolve(expandVars(explicit))
+      : path.join(stateDir, "config.json");
+    return { configPath, stateDir, brokerScript, configError: String(e?.message || e) };
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -55,11 +70,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function readJsonFile(file: string): any | null {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
+  return readConfigJson(file);
 }
 
 function fileStat(file: string): { exists: boolean; mtime?: number; size?: number } {
@@ -158,7 +169,7 @@ export interface PolicyPatch {
 }
 
 /**
- * Thin HTTP client for the local Python broker (127.0.0.1 only, loopback, no proxy lookup).
+ * Thin HTTP client for the bundled Node broker (127.0.0.1 only, loopback, no proxy lookup).
  * It never returns a password by itself: every value comes from a broker API that is
  * already redacted / usage-only.
  */
@@ -254,6 +265,15 @@ export class BrokerClient {
     return policyFromRaw(readJsonFile(this.paths().configPath));
   }
 
+  private configDatabase(raw: any, p: BridgePaths): string | null {
+    if (!raw || typeof raw.database !== "string" || !raw.database.trim()) return null;
+    try {
+      return normalizeVaultPath(raw.database, path.dirname(p.configPath));
+    } catch {
+      return raw.database;
+    }
+  }
+
   /** What the panel shows: broker health + live policy + pending approvals. */
   async status(): Promise<any> {
     const r = await this.health();
@@ -279,6 +299,7 @@ export class BrokerClient {
         if (Array.isArray(ap.json.grants)) grants = ap.json.grants;
       }
     }
+    const serviceDatabase = this.configDatabase(readJsonFile(p.configPath), p);
     return {
       ok: true,
       online,
@@ -288,11 +309,14 @@ export class BrokerClient {
       grants,
       pendingApprovals,
       service: {
-        brokerDir: p.brokerDir,
-        brokerScriptExists: fs.existsSync(p.brokerScript),
-        configExists: fs.existsSync(p.configPath),
+        engine: "node",
+        engineReady: fs.existsSync(p.brokerScript),
+        configExists: fs.existsSync(p.configPath) && !p.configError,
+        configError: p.configError,
         stateDir: p.stateDir,
         tokenExists: !!this.token(),
+        database: serviceDatabase,
+        databaseExists: serviceDatabase ? fs.existsSync(serviceDatabase) : false,
       },
     };
   }
@@ -329,25 +353,22 @@ export class BrokerClient {
     const raw = readJsonFile(p.configPath);
     const token = fileStat(path.join(p.stateDir, "token"));
     const master = fileStat(path.join(p.stateDir, "master.dpapi"));
-    const database: string | null = (online && typeof h.json?.database === "string" && h.json.database) ||
-      (typeof raw?.database === "string" ? raw.database : null);
+    const database: string | null =
+      (online && typeof h.json?.database === "string" && h.json.database) ||
+      this.configDatabase(raw, p);
     let audit: any = null;
     if (online && token.exists) {
       const ar = await this.call("POST", "/audit/verify", {}, 30_000);
       audit = ar.status === 200 ? ar.json : { ok: false, error: ar.error || `HTTP ${ar.status}` };
     }
-    const python = this.resolvePython();
     return {
       ok: true,
       online,
       health: online ? h.json : null,
       error: online ? undefined : h.error || "broker 未运行",
       paths: {
-        brokerDir: p.brokerDir,
-        brokerScript: p.brokerScript,
-        brokerScriptExists: fs.existsSync(p.brokerScript),
         configPath: p.configPath,
-        configExists: fs.existsSync(p.configPath),
+        configExists: fs.existsSync(p.configPath) && !p.configError,
         stateDir: p.stateDir,
         tokenExists: token.exists,
         tokenMtime: token.mtime || null,
@@ -356,143 +377,182 @@ export class BrokerClient {
         database,
         databaseExists: database ? fs.existsSync(database) : false,
       },
-      python: python.command,
-      pythonAvailable: python.available,
       port: this.address().port,
       audit,
     };
   }
 
-  /** Candidate Python interpreters, most specific first. */
-  private pythonCandidates(): string[] {
-    const out: string[] = [];
-    const add = (x: unknown) => {
-      if (typeof x === "string" && x.trim() && !out.includes(x.trim())) out.push(x.trim());
-    };
-    add(this.cfg.python);
-    add(process.env.KP_PYTHON);
-
-    const isWin = process.platform === "win32";
-    if (isWin) {
-      for (const exe of ["pythonw.exe", "python.exe"]) {
-        try {
-          const text = execFileSync("where.exe", [exe], { encoding: "utf8", timeout: 2500, windowsHide: true });
-          for (const line of text.split(/\r?\n/)) {
-            const value = line.trim();
-            // Skip the Microsoft Store alias stub.
-            if (value && !/windowsapps/i.test(value) && fs.existsSync(value)) add(value);
-          }
-        } catch {
-          /* where.exe may not be available */
-        }
-      }
+  /**
+   * Change the KeePassXC vault file path. Online: the broker validates, writes
+   * config.json atomically (with .bak), rebuilds locked and drops the old
+   * DPAPI binding. Offline: the host writes the config so the next start uses
+   * the new path. The master password is never involved or exposed here.
+   */
+  async setDatabase(rawPath: string): Promise<Record<string, any>> {
+    const p = this.paths();
+    if (p.configError) return { ok: false, error: p.configError };
+    const label = String(rawPath ?? "").trim();
+    if (!label) return { ok: false, error: "请填写凭证库文件路径" };
+    if (!fs.existsSync(p.brokerScript)) return { ok: false, error: "内置 broker 文件缺失，请重新安装插件" };
+    const r = await this.call("POST", "/database", { database: label }, 15_000);
+    if (r.status === 200 && r.json?.ok) return { ok: true, ...r.json };
+    if (!r.offline) return { ok: false, error: r.error || "切换凭证库失败" };
+    // Broker is not running: validate here and persist for the next start.
+    let next: string;
+    try {
+      next = validateVaultPath(label, path.dirname(p.configPath));
+    } catch (e: any) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+    try {
+      const raw = readJsonFile(p.configPath);
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "配置文件无法读取" };
+      raw.database = next;
+      atomicWriteConfig(p.configPath, raw);
+      const masterFile = path.join(p.stateDir, "master.dpapi");
       try {
-        const text = execFileSync("py.exe", ["-0p"], { encoding: "utf8", timeout: 2500, windowsHide: true });
+        if (fs.existsSync(masterFile)) fs.unlinkSync(masterFile);
+      } catch {
+        /* stale blob is also rejected by path-bound entropy */
+      }
+    } catch (e: any) {
+      return { ok: false, error: `保存配置失败：${String(e?.message || e)}` };
+    }
+    return {
+      ok: true,
+      applied: false,
+      restartRequired: true,
+      vaultChanged: true,
+      locked: true,
+      database: next,
+      remembered: false,
+    };
+  }
+
+  /**
+   * Node runtimes that can execute the bundled broker. Inside the Electron
+   * host, process.execPath + ELECTRON_RUN_AS_NODE is tried first; a PATH node
+   * is the portable fallback if the host disabled that fuse.
+   */
+  private nodeRuntimeCandidates(): { command: string; env: NodeJS.ProcessEnv }[] {
+    const out: { command: string; env: NodeJS.ProcessEnv }[] = [];
+    const seen = new Set<string>();
+    const add = (command: string, extraEnv: Record<string, string>) => {
+      if (!command) return;
+      const key = command.toLowerCase() + "|" + JSON.stringify(extraEnv);
+      if (seen.has(key)) return;
+      if (path.isAbsolute(command) && !fs.existsSync(command)) return;
+      seen.add(key);
+      out.push({ command, env: { ...process.env, ...extraEnv } });
+    };
+    const isElectron = Boolean(process.versions.electron);
+    add(process.execPath, isElectron ? { ELECTRON_RUN_AS_NODE: "1" } : {});
+    if (process.platform === "win32") {
+      try {
+        const text = execFileSync("where.exe", ["node.exe"], { encoding: "utf8", timeout: 2500, windowsHide: true });
         for (const line of text.split(/\r?\n/)) {
-          const m = line.match(/[A-Za-z]:\\.*?python\.exe/i);
-          if (!m) continue;
-          const exe = m[0];
-          const w = exe.replace(/python\.exe$/i, "pythonw.exe");
-          if (fs.existsSync(w)) add(w);
-          else if (fs.existsSync(exe)) add(exe);
+          const value = line.trim();
+          if (value && !/windowsapps/i.test(value) && fs.existsSync(value)) add(value, {});
         }
       } catch {
-        /* py launcher missing */
+        /* no system Node on PATH */
       }
-      const roots = [
-        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs", "Python") : "",
-        process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "Python") : "",
-        process.env.ProgramW6432 ? path.join(process.env.ProgramW6432, "Python") : "",
-      ].filter(Boolean);
-      for (const root of roots) {
-        try {
-          for (const name of fs.readdirSync(root)) {
-            if (!/^Python\d/i.test(name)) continue;
-            const dir = path.join(root, name);
-            const w = path.join(dir, "pythonw.exe");
-            if (fs.existsSync(w)) add(w);
-            else if (fs.existsSync(path.join(dir, "python.exe"))) add(path.join(dir, "python.exe"));
-          }
-        } catch {
-          /* no installations under this root */
-        }
-      }
-      add("pythonw");
-      add("python");
     } else {
-      for (const p of ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"]) {
-        if (fs.existsSync(p)) add(p);
+      for (const p of ["/usr/local/bin/node", "/usr/bin/node", "/opt/homebrew/bin/node"]) add(p, {});
+      try {
+        const text = execFileSync("which", ["node"], { encoding: "utf8", timeout: 2000 });
+        const value = text.trim();
+        if (value && fs.existsSync(value)) add(value, {});
+      } catch {
+        /* no system Node on PATH */
       }
-      add("python3");
-      add("python");
     }
     return out;
   }
 
-  resolvePython(): { command: string; available: boolean } {
-    const candidates = this.pythonCandidates();
-    const first = candidates[0] || (process.platform === "win32" ? "python" : "python3");
-    const isBare = !first.includes("/") && !first.includes("\\");
-    return { command: first, available: isBare || fs.existsSync(first) };
-  }
-
-  /** Spawn `python kp-broker.py` detached, then wait until /health answers. Never unlocks. */
+  /** Spawn the bundled Node broker detached, then wait until /health answers. Never unlocks. */
   async startBroker(): Promise<{ ok: boolean; online: boolean; locked?: boolean; error?: string }> {
     const p = this.paths();
+    if (p.configError) return { ok: false, online: false, error: p.configError };
     if (!fs.existsSync(p.brokerScript)) {
-      return { ok: false, online: false, error: `找不到 kp-broker.py：${p.brokerScript}` };
+      return { ok: false, online: false, error: "内置 broker 文件缺失，请重新安装插件" };
     }
-    const python = this.resolvePython();
-    if (!python.available) {
-      return {
-        ok: false,
-        online: false,
-        error:
-          "找不到可用的 Python 3 解释器：在插件 config.python 或环境变量 KP_PYTHON 指定 pythonw.exe / python3 绝对路径。",
-      };
+    const runtimes = this.nodeRuntimeCandidates();
+    if (!runtimes.length) {
+      return { ok: false, online: false, error: "找不到可运行内置 broker 的 Node 运行时" };
     }
     const { port } = this.address();
-    const args = [p.brokerScript, "--config", p.configPath, "--port", String(port)];
-    if (this.cfg.database) args.push("--database", this.cfg.database);
-    let spawnError: string | undefined;
-    let logFd: number | null = null;
-    try {
-      fs.mkdirSync(p.stateDir, { recursive: true });
-      logFd = fs.openSync(path.join(p.stateDir, "broker.log"), "a");
-      const child = spawn(python.command, args, {
-        cwd: p.brokerDir,
-        detached: true,
-        stdio: ["ignore", logFd, logFd],
-        windowsHide: true,
+    const args = [
+      p.brokerScript, "--config", p.configPath, "--state-dir", p.stateDir, "--port", String(port),
+    ];
+    const overallDeadline = Date.now() + 16_000;
+    let lastErr = "";
+    for (let idx = 0; idx < runtimes.length; idx++) {
+      const rt = runtimes[idx];
+      const isLast = idx === runtimes.length - 1;
+      let logFd: number | null = null;
+      let child: ReturnType<typeof spawn> | null = null;
+      let spawnErr: string | undefined;
+      try {
+        fs.mkdirSync(p.stateDir, { recursive: true });
+        logFd = fs.openSync(path.join(p.stateDir, "broker.log"), "a");
+        child = spawn(rt.command, args, {
+          cwd: PACKAGE_ROOT,
+          detached: true,
+          stdio: ["ignore", logFd, logFd],
+          windowsHide: true,
+          env: { ...rt.env, KP_STATE_DIR: p.stateDir },
+        });
+        child.on("error", (e: Error) => {
+          spawnErr = String(e?.message || e);
+        });
+        child.unref();
+      } catch (e: any) {
+        lastErr = `无法启动内置 broker（${rt.command}）：${String(e?.message || e)}`;
+        continue;
+      } finally {
+        if (logFd !== null) {
+          try {
+            fs.closeSync(logFd);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      let exited = false;
+      let exitCode: number | null = null;
+      child.once("exit", (c) => {
+        exited = true;
+        exitCode = c;
       });
-      child.on("error", (e: Error) => {
-        spawnError = String(e?.message || e);
-      });
-      child.unref();
-    } catch (e: any) {
-      return { ok: false, online: false, error: `无法启动 Python：${String(e?.message || e)}` };
-    } finally {
-      if (logFd !== null) {
+      // Give the Electron-as-Node attempt a short window; if it exits or does
+      // not listen, fall back to the next runtime candidate.
+      const attemptDeadline = isLast ? overallDeadline : Math.min(overallDeadline, Date.now() + 6000);
+      while (Date.now() < attemptDeadline) {
+        await sleep(350);
+        if (spawnErr) break;
+        if (exited) break;
+        const h = await this.health();
+        if (h.status === 200 && h.json?.ok === true) {
+          return { ok: true, online: true, locked: h.json.locked === true };
+        }
+      }
+      if (spawnErr) lastErr = `无法启动内置 broker（${rt.command}）：${spawnErr}`;
+      else if (exited) lastErr = `内置 broker 运行时退出（${rt.command}，code=${exitCode}）`;
+      else lastErr = `内置 broker 在该运行时下未就绪（${rt.command}）`;
+      if (!exited) {
         try {
-          fs.closeSync(logFd);
+          child.kill();
         } catch {
           /* ignore */
         }
       }
-    }
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      await sleep(400);
-      if (spawnError) return { ok: false, online: false, error: `无法启动 Python（${python.command}）：${spawnError}` };
-      const h = await this.health();
-      if (h.status === 200 && h.json?.ok === true) {
-        return { ok: true, online: true, locked: h.json.locked === true };
-      }
+      if (Date.now() >= overallDeadline) break;
     }
     return {
       ok: false,
       online: false,
-      error: `broker 启动超时（查看 ${path.join(p.stateDir, "broker.log")}）`,
+      error: `broker 启动失败：${lastErr || "超时"}（查看 ${path.join(p.stateDir, "broker.log")}）`,
     };
   }
 

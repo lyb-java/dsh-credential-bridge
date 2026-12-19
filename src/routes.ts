@@ -209,6 +209,16 @@ export function makeRoutes(client: BrokerClient, guard: Guard): any[] {
       writeJson(res, 200, { ok: true, ...r.json });
     }),
 
+    route("database-set", async (body, _req, res) => {
+      const database = typeof body.database === "string" ? body.database.trim() : "";
+      if (!database || database.length > 4096) {
+        writeJson(res, 200, { ok: false, error: "请填写凭证库文件路径" });
+        return;
+      }
+      const r = await client.setDatabase(database);
+      writeJson(res, 200, r.ok ? { ok: true, ...r } : { ok: false, error: r.error || "切换凭证库失败" });
+    }),
+
     route("approvals", async (_body, _req, res) => {
       const r = await client.approvals();
       if (r.status === 200) {

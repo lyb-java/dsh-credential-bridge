@@ -14,7 +14,7 @@ Please use GitHub's **private vulnerability reporting** for `lyb-java/dsh-creden
 
 Include, at a minimum:
 
-- affected version / commit and platform (Windows version, DSH version, Python, KeePassXC CLI);
+- affected version / commit and platform (Windows version, DSH version, Node runtime, KeePassXC CLI);
 - a minimal reproduction using **throwaway** vaults and credentials only;
 - the security property you believe is violated (e.g. "a `cred_*` tool can return a password");
 - any log lines with secrets redacted.
@@ -23,9 +23,9 @@ I aim to acknowledge reports within a few days, agree on a disclosure timeline, 
 
 ## Hard rules for this repository
 
-- **Never commit real secrets or secret-bearing artifacts.** That includes `.kdbx` vaults, SSH private keys (`*.key`, `*.pem`, `*.ppk`, …), `token`, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, and `broker/config.json` (which can contain private vault paths and command paths). `.gitignore` excludes them; `.github/workflows/ci.yml` runs `node scripts/secret-scan.mjs`.
+- **Never commit real secrets or secret-bearing artifacts.** That includes `.kdbx` vaults, SSH private keys (`*.key`, `*.pem`, `*.ppk`, …), `token`, `master.dpapi`, `audit.log*`, `broker.log`, `.env*`, and any `config.json` (runtime config lives in the per-user state directory and can contain private vault paths and command paths). `.gitignore` excludes them; `.github/workflows/ci.yml` runs `node scripts/secret-scan.mjs`.
 - The secret scan lists tracked + untracked-but-not-ignored files and fails on forbidden filenames, private-key blocks, common provider token formats, and personal workspace/user-profile paths. It is a guard, not a proof; review `git status` and `git diff --cached` before pushing.
-- **Tests use throwaway vaults.** `tests/test_kp_v2.py` creates its own `keepassxc-cli` database with synthetic passwords in a temp directory, a temp state directory and a temp loopback echo server. It must not be pointed at a real vault. `KP_KEEPASSXC_CLI` selects the CLI binary only.
+- **Tests use throwaway vaults.** `tests/broker.test.mjs` creates its own `keepassxc-cli` database with synthetic passwords in a temp directory, a temp state directory and a temp loopback echo server. It must not be pointed at a real vault. `KP_KEEPASSXC_CLI` selects the CLI binary only.
 - **No real credentials in issues, discussions, PRs, screenshots or docs.** Use placeholders (`<entry>`, `https://api.example.com`, `vault.kdbx`).
 - Reporters: do not attach a real vault or dump the broker process.
 
@@ -45,13 +45,14 @@ The detailed model is in [THREAT_MODEL.md](THREAT_MODEL.md) (Chinese: [THREAT_MO
 - The HTTP metadata API never exposes entry notes (the legacy `?notes=1` query is ignored), passwords, private keys or TOTP seeds.
 - A runtime `--database`/plugin `config.database` override is preserved across policy saves/hot reloads (does not silently lock or switch vaults).
 - DPAPI and the Windows lock-screen/resume watchers are optional, Windows-only conveniences; DPAPI binds to the current Windows user plus the normalized vault path. Same-user processes and administrators can still access memory/DPAPI; use a separate account or VM for hard isolation.
+- The broker, CLI and Windows helpers are native TypeScript/Node bundled into `lib/broker.js` / `lib/kp.js`; there is no Python broker or Python dependency. Legacy hash chains are verified with original numeric lexemes so older logs remain verifiable.
 
 ## Hardening checklist for users
 
 - Start from `broker/config.example.json` (strict host enforcement, DSH approvals, 30-minute idle lock, lock-on-lock-screen/resume) and verify entry URLs are populated before connecting real credentials.
-- Keep `broker/config.json`, the vault, `%LOCALAPPDATA%\kp-broker\token`, `master.dpapi`, `audit.log` and `broker.log` out of backups/shares where only the vault should be protected; remember the token file grants broker API access to anyone who can read it as your user.
+- Keep `%LOCALAPPDATA%\kp-broker\config.json` (or the overridden state-dir config), the vault, `token`, `master.dpapi`, `audit.log` and `broker.log` out of backups/shares where only the vault should be protected; remember the token file grants broker API access to anyone who can read it as your user.
 - Use a dedicated KeePassXC database with only the entries needed by DSH if you want tighter scoping.
 - Prefer `cred_http` over `cred_exec`; never add shells/interpreters or verbose/debug flags to `exec.allowed_commands`.
 - Lock and review the audit chain after sensitive tasks; revoke `until_lock` grants when done.
 - Run `pnpm secret-scan` before any push and verify `git status --short` / `git diff --cached --stat`.
-- Upgrade DSH, Node, Python, KeePassXC and dependencies promptly; review lockfile and CI results for this repo.
+- Upgrade DSH, Node, KeePassXC and dependencies promptly; review lockfile and CI results for this repo.

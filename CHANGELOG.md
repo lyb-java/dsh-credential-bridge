@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-19
+
+### Changed
+
+- **Native Node/TypeScript broker engine (no Python runtime)**: the broker, HTTP surface, vault access, DPAPI/Hello/lock-screen Windows helpers, and the `kp` CLI are now implemented in TypeScript under `src/broker/` and `src/shared/state.ts`, bundled to `lib/broker.js` and `lib/kp.js`. The DSH Host launches the engine with the current Node/Electron runtime (Electron uses `ELECTRON_RUN_AS_NODE=1`, with a PATH `node` fallback). `keepassxc-cli` is the only external runtime tool. Python sources, tests and packaging entries were removed.
+- **Config moved to the per-user state directory**: a fresh install uses `%LOCALAPPDATA%/kp-broker/config.json` (or `stateDir` / `KP_STATE_DIR`), so runtime config survives plugin upgrades and is never inside the package. A legacy `<package>/broker/config.json` is migrated once automatically; `broker/config.example.json` is only a template. The Host `Config` schema now exposes only `brokerConfig`, `stateDir` and `port` (removed `python`, `brokerDir`, `database`).
+- **Vault file path is editable in the DSH panel**: Overview gained a Vault file card with the current `.kdbx` path, existence tag, and a “Change path” form. Saving validates `.kdbx/.kdb4` and file existence/non-empty, atomically writes config with `.bak`, and — when the broker is online — immediately locks the vault, clears until-lock grants/pending approvals and the old DPAPI blob, rebuilds the Vault for the new file and requires the new master password. When offline, the host persists the validated path for the next start and removes the stale DPAPI blob. New HTTP routes: `POST /database` (broker) and `POST /api/dsh-kp-bridge/database-set` (Host, same-origin POST + host auth).
+- **UI no longer exposes implementation paths or Python**: Overview no longer shows the broker script path when missing; Diagnostics dropped the broker script, raw config/token/state paths and Python interpreter rows. It now focuses on broker status, vault state, vault file, DPAPI remembered state and audit-chain verification. Host status/diagnostics payloads no longer include script or Python fields. Wording in tools, policy and locale metadata updated.
+
+### Security & compatibility
+
+- **Audit verification stays compatible with 0.3.x logs**: canonical hashing preserves raw numeric lexemes (e.g. `30.0`) when verifying existing Python-generated rows, so the production chain (128 rows at upgrade time) verifies as intact. New rows are canonicalized consistently with their written form. Audit tamper localization (`first_bad`) is unchanged.
+- All previous broker safety properties were ported and regression-tested: command allowlist + argv[0] path rejection, curl/ssh/mysql/psql/sqlcmd destination parsing and option denials, fail-closed host policy and approvals, same-host non-downgrade redirects, output redaction, DPAPI path-bound remember/auto-unlock, lockout, idle/resume/lock-screen locks, audit hash chain, config hot reload with `--database` override preservation, SSH/attachment/write compatibility endpoints.
+- New regression suite `tests/broker.test.mjs` (18 tests) replaces the Python suite and adds vault-path switching coverage. CI plugin job runs unit tests on Linux; the Windows+KeePassXC job runs the full integration suite. `pack-check` now requires `lib/broker.js`, `lib/kp.js` and `tests/broker.test.mjs` and rejects any `.py` file in the tarball.
+
+### Known limitations
+
+- Windows-only DPAPI, Windows Hello, WinForms `tk` approval dialog and lock-screen watcher (PowerShell embedded helpers; watcher is best-effort). Non-Windows uses manual unlock.
+- No browser autofill/auto-login, no SSE approvals, no general vault editing UI; same-user process isolation remains out of scope. See README/THREAT_MODEL.
+
 ## [0.3.3] — 2026-12-19
 
 ### Fixed

@@ -1,0 +1,275 @@
+// Native Node/TypeScript kp-broker entry.
+//   node lib/broker.js --config <config.json> [--port N] [--database path]
+//                      [--key-file path] [--no-password] [--password-stdin]
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { AuditLog } from "./audit";
+import { Broker } from "./broker";
+import { loadConfig } from "./config";
+import { createBrokerServer } from "./http";
+import { startDesktopLockWatcher, desktopApprover, type DesktopLockWatcher } from "./win";
+import { Vault } from "./vault";
+import { nodePackageRoot, resolveConfig, resolveStateDir } from "../shared/state";
+
+// Exported for unit tests importing lib/broker.js (the HTTP server only starts
+// when this file is executed as the process entrypoint).
+export { Broker } from "./broker";
+export { Vault } from "./vault";
+export { AuditLog, verifyAudit } from "./audit";
+export { parseExportXml, parseJsonRawNumbers, canonicalJson, redactAll, parseLs } from "./util";
+export { validateArgv, extractDestinationsStrict, normHost, urlHost } from "./security";
+export { dpapiEntropy, validateVaultPath, atomicWriteConfig, resolveConfig } from "../shared/state";
+export { dpapiProtect, dpapiUnprotect } from "./win";
+export { loadConfig } from "./config";
+
+interface Args {
+  config?: string;
+  stateDir?: string;
+  database?: string;
+  port?: number;
+  keyFile?: string;
+  noPassword: boolean;
+  passwordStdin: boolean;
+}
+
+function parseArgs(argv: string[]): Args {
+  const out: Args = { noPassword: false, passwordStdin: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`${a} 缺少值`);
+      return argv[++i];
+    };
+    if (a === "--config") out.config = next();
+    else if (a === "--state-dir") out.stateDir = next();
+    else if (a === "--database") out.database = next();
+    else if (a === "--port") out.port = Number(next());
+    else if (a === "--key-file") out.keyFile = next();
+    else if (a === "--no-password") out.noPassword = true;
+    else if (a === "--password-stdin") out.passwordStdin = true;
+    else if (a === "-h" || a === "--help") {
+      console.log("用法: node lib/broker.js [--config config.json] [--port N] [--database path] [--key-file path] [--no-password] [--password-stdin]");
+      process.exit(0);
+    } else {
+      throw new Error(`未知参数: ${a}`);
+    }
+  }
+  if (out.port !== undefined && (!Number.isInteger(out.port) || out.port <= 0 || out.port > 65535)) {
+    throw new Error("--port 非法");
+  }
+  return out;
+}
+
+function firstStdinLine(): Promise<string> {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    let done = false;
+    rl.once("line", (line) => {
+      if (done) return;
+      done = true;
+      rl.close();
+      resolve(line.replace(/[\r\n]+$/, ""));
+    });
+    rl.once("close", () => {
+      if (!done) resolve("");
+    });
+  });
+}
+
+function ensureToken(stateDir: string): string {
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tokenFile = path.join(stateDir, "token");
+  try {
+    const current = fs.readFileSync(tokenFile, "utf8").trim();
+    if (current) return current;
+  } catch {
+    /* create below */
+  }
+  const token = crypto.randomBytes(32).toString("base64url");
+  fs.writeFileSync(tokenFile, token, { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.chmodSync(tokenFile, 0o600);
+  } catch {
+    /* best effort on Windows */
+  }
+  return token;
+}
+
+async function main(): Promise<number> {
+  const args = parseArgs(process.argv.slice(2));
+  const packageRoot = nodePackageRoot(import.meta.url);
+  const resolved = resolveConfig({ explicitConfig: args.config, stateDir: args.stateDir, packageRoot });
+  // Token / DPAPI / audit live in the per-user state directory, the same
+  // directory that owns config.json for a fresh install.
+  const auditStateDir = resolveStateDir(args.stateDir);
+  const cfg = loadConfig(resolved.configPath);
+  if (args.database) {
+    cfg.database = args.database;
+    cfg._database_override = args.database;
+  }
+  if (args.port) cfg.port = args.port;
+  cfg._config_path = resolved.configPath;
+  const unlockArgs: string[] = [];
+  if (args.keyFile) unlockArgs.push("-k", args.keyFile);
+  if (args.noPassword) unlockArgs.push("--no-password");
+
+  let vault = new Vault(cfg, unlockArgs, null);
+  const token = ensureToken(auditStateDir);
+  const auditLog = new AuditLog(auditStateDir);
+  const broker = new Broker(cfg, vault, token, auditLog, auditStateDir, desktopApprover);
+
+  let unlockedMsg = "";
+  if (args.noPassword) {
+    try {
+      const items = await vault.listing(false, 0);
+      unlockedMsg = `解锁成功，共 ${items.length} 个条目（密钥文件库）。`;
+    } catch (e: any) {
+      console.error(`解锁失败: ${e?.message || e}`);
+      return 3;
+    }
+  } else {
+    let master: string | null = null;
+    if (args.passwordStdin) {
+      master = await firstStdinLine();
+      if (!master) {
+        console.error("主密码为空，退出。");
+        return 2;
+      }
+    }
+    if (master === null) {
+      const auto = await broker.tryAutoUnlock(null);
+      if (auto.note) {
+        if (auto.master !== null) console.log(auto.note);
+        else console.error(auto.note);
+      }
+      master = auto.master;
+    }
+    if (master) {
+      try {
+        await vault.doUnlock(master, true);
+        const items = await vault.listing(false, 0);
+        unlockedMsg = `解锁成功，共 ${items.length} 个条目。`;
+      } catch (e: any) {
+        if (args.passwordStdin) {
+          console.error(`解锁失败: ${e?.message || e}`);
+          return 3;
+        }
+        console.error(`[auto-unlock] 已保存的主密码无法解锁（可能改过主密码）: ${e?.message || e}`);
+        vault = new Vault(cfg, unlockArgs, null);
+        broker.vault = vault;
+      }
+    }
+    if (!unlockedMsg) {
+      unlockedMsg = "凭证库处于锁定状态：在 DSH 侧栏「凭证桥」面板解锁，或运行 kp unlock。";
+    }
+  }
+  console.log(unlockedMsg);
+
+  let watcher: DesktopLockWatcher | null = null;
+  const syncWatcher = () => {
+    const want = Boolean(broker.cfg?.security?.lock_on_lock_screen);
+    if (want && !watcher) {
+      watcher = startDesktopLockWatcher(() => {
+        try {
+          broker.lockNow("session-lock");
+        } catch {
+          /* ignore */
+        }
+      });
+    } else if (!want && watcher) {
+      watcher.stop();
+      watcher = null;
+    }
+  };
+  broker.desktopProbe = null;
+  broker.onConfigChanged = syncWatcher;
+  syncWatcher();
+
+  let server: ReturnType<typeof createBrokerServer> | null = null;
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    try {
+      server?.close();
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => {
+      try {
+        server?.closeAllConnections?.();
+      } catch {
+        /* ignore */
+      }
+    }, 150).unref();
+  };
+  server = createBrokerServer(broker, shutdown);
+  const serverClosed = new Promise<void>((resolve) => server!.once("close", resolve));
+
+  await new Promise<void>((resolve, reject) => {
+    const onErr = (e: any) => reject(e);
+    server!.once("error", onErr);
+    server!.listen(broker.port, broker.host, () => {
+      server!.off("error", onErr);
+      resolve();
+    });
+  }).catch((e: any) => {
+    console.error(`无法监听 ${broker.host}:${broker.port}: ${e?.message || e}`);
+    return undefined;
+  });
+  if (!server.listening) {
+    syncWatcherStop();
+    return 1;
+  }
+  function syncWatcherStop() {
+    try {
+      watcher?.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  console.log(`监听 http://${broker.host}:${broker.port}  （Ctrl+C 停止）`);
+  console.log(`审计日志: ${auditLog.auditFile}`);
+  console.log(`客户端  : node lib/kp.js status`);
+  broker.audit({ action: "start", db: cfg.database, entries: vault.entryCount(), port: broker.port });
+
+  const heartbeat = setInterval(() => {
+    try {
+      broker.autoLockIfIdle();
+      broker.checkSessionGuards();
+    } catch {
+      /* ignore transient probe errors */
+    }
+  }, 5000);
+  heartbeat.unref();
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  await serverClosed;
+  clearInterval(heartbeat);
+  syncWatcherStop();
+  broker.audit({ action: "stop", port: broker.port });
+  return 0;
+}
+
+const IS_MAIN = (() => {
+  try {
+    return path.resolve(process.argv[1] || "") === path.resolve(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (IS_MAIN) {
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((e: any) => {
+      console.error(`[kp-broker] 启动失败: ${e?.stack || e}`);
+      process.exitCode = 1;
+    });
+}

@@ -18,7 +18,7 @@ export function brokerErrorText(r: BrokerCall, extra = ""): string {
     return "凭证桥 broker 未运行：请让用户在 DSH 侧栏「凭证桥」面板点「启动 broker」。";
   }
   const suffix = extra && (r.status === 403 || r.status === 404) ? ` ${extra}` : "";
-  if (r.status === 423) return "凭证库已锁定：请让用户在 DSH 侧栏「凭证桥」面板解锁（或运行 kp.py unlock）。";
+  if (r.status === 423) return "凭证库已锁定：请让用户在 DSH 侧栏「凭证桥」面板解锁（或在本机终端运行 kp unlock）。";
   if (r.status === 403) return `被凭证桥策略拒绝：${r.error || "forbidden"}${suffix}`;
   if (r.status === 401) return "主密码错误或凭证库无法解锁。";
   if (r.status === 429) return `解锁尝试过多：${r.error || "请稍后再试"}`;

@@ -89,6 +89,11 @@ try {
         },
       };
     },
+    setDatabase: async (database) => {
+      calls.push(["setDatabase", database]);
+      if (database === "missing.kdbx") return { ok: false, error: "找不到凭证库文件" };
+      return { ok: true, vaultChanged: true, locked: true, database, remembered: false };
+    },
     approvals: async () => ({
       status: 200,
       json: { items: [], history: [{ decision: "once" }], grants: [{ entry: "demo", host: "h", action: "http" }] },
@@ -204,6 +209,17 @@ try {
       assert.equal(r.json.ok, true);
       assert.equal(r.json.policy.host_enforcement, "enforce");
       assert.deepEqual(calls.find((c) => c[0] === "savePolicy")[1], patch);
+
+      r = await post("database-set", { database: "D:/vault/new.kdbx" });
+      assert.equal(r.json.ok, true);
+      assert.equal(r.json.vaultChanged, true);
+      assert.equal(r.json.locked, true);
+      assert.deepEqual(calls.find((c) => c[0] === "setDatabase"), ["setDatabase", "D:/vault/new.kdbx"]);
+      r = await post("database-set", { database: "missing.kdbx" });
+      assert.equal(r.json.ok, false);
+      assert.match(r.json.error, /找不到凭证库文件/);
+      r = await post("database-set", { database: "   " });
+      assert.equal(r.json.ok, false);
 
       r = await post("approvals");
       assert.equal(r.json.ok, true);

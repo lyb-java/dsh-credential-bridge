@@ -152,24 +152,6 @@ export function DiagnosticsTab({ status, onRefresh, onToast }: TabProps) {
                 />
               )}
               <CheckRow
-                state={paths?.brokerScriptExists ? "ok" : "bad"}
-                label={t.diagCheckScript}
-                detail={paths?.brokerScriptExists ? t.diagOk : t.diagMissing}
-                path={paths?.brokerScript}
-              />
-              <CheckRow
-                state={paths?.configExists ? "ok" : "bad"}
-                label={t.diagCheckConfig}
-                detail={paths?.configExists ? t.diagOk : t.diagMissing}
-                path={paths?.configPath}
-              />
-              <CheckRow
-                state={paths?.tokenExists ? "ok" : "bad"}
-                label={t.diagCheckToken}
-                detail={paths?.tokenExists ? t.diagOk : t.diagMissing}
-                path={paths?.stateDir}
-              />
-              <CheckRow
                 state={paths?.databaseExists ? "ok" : "bad"}
                 label={t.diagCheckDatabase}
                 detail={paths?.databaseExists ? t.diagOk : t.diagMissing}
@@ -183,11 +165,6 @@ export function DiagnosticsTab({ status, onRefresh, onToast }: TabProps) {
                     ? fmt(t.diagDpapiPresent, { time: fmtDateTime(paths.masterDpapiMtime) })
                     : t.diagDpapiAbsent
                 }
-              />
-              <CheckRow
-                state={diag.pythonAvailable === false ? "bad" : "neutral"}
-                label={t.diagCheckPython}
-                detail={diag.pythonAvailable === false ? t.diagPythonUnknown : diag.python || "—"}
               />
               <CheckRow
                 state={!audit ? "neutral" : audit.ok ? "ok" : "bad"}
