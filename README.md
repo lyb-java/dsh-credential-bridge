@@ -10,7 +10,7 @@ A native DSH plugin plus a local Python broker. The broker unlocks a KeePassXC `
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.2.3` — verified with DSH 0.3.0-rc.x, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.2.2`/`0.2.3` are UI/polling polish releases. See [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.3.0` — verified with DSH 0.3.0-rc.2, Node 22+, Python 3.12+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). `0.2.1` was the security hardening release; `0.3.0` is the native DSH integration pass (locale service, Config schema, host artwork/tokens). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -58,14 +58,26 @@ Master-password unlock/lock/remember/forget and approval decisions are **not** t
 
 ## Requirements
 
-- DeepSeek Harness with bundle support (`>=0.3.0-rc.1 <0.4.0`).
+- DeepSeek Harness with bundle support (`>=0.3.0-rc.2 <0.4.0`).
 - Node.js 22+ for building the plugin (pnpm 11).
 - Python 3.10+ (3.12+ tested) for the broker; standard library only.
 - KeePassXC CLI 2.7+ on `PATH`, or an absolute path in `config.json:keepassxc_cli`.
 - Windows for DPAPI quick-unlock and lock-screen/resume detection. Other platforms can use manual unlock; they skip DPAPI and Windows-only watchers.
-- DSH plugin peer packages `@deepseek-ai/dsh-tools` and `react` are resolved by DSH at runtime.
+- DSH plugin peer packages `@deepseek-ai/dsh-tools`, `@deepseek-ai/schemastery` and `react` are resolved by DSH at runtime.
 
 ## Quick start
+
+### Install from a release (recommended, no build)
+
+1. In DeepSeek Harness open **Plugins → Add plugin**.
+2. Paste the release tarball URL `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.0.tgz`, or install the local checkout directory for development.
+3. Enable **Credential bridge** (`dsh-credential-bridge`). Its bundle page shows the detail image and the source location.
+4. Copy `broker/config.example.json` to `broker/config.json` inside the installed package (or your checkout), set `database` and `keepassxc_cli`, then let the panel start the broker.
+5. Open **Credential bridge** in the sidebar and unlock.
+
+The Host `Config` schema declares six optional, volatile row fields: `brokerDir`, `brokerConfig`, `stateDir`, `python`, `port`, `database`. They can be set in the profile's `cordis.patch.yml` row `config:` or through the config editor; defaults and environment fallbacks are listed below.
+
+### From a local checkout
 
 ### 1. Clone and build
 
@@ -122,7 +134,7 @@ python broker/kp.py totp "<entry>"
 python broker/kp.py audit verify
 ```
 
-### 4. Install the DSH plugin (local bundle)
+### 4. Install the DSH plugin from this checkout
 
 In DeepSeek Harness, open the **Plugins** manager and install the local bundle from the cloned directory; enable `dsh-credential-bridge`, then open **凭证桥 / Credential bridge** in the sidebar.
 

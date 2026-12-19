@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.2.3`，在 DSH 0.3.0-rc.x / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.2.2`/`0.2.3` 是界面与轮询优化版，见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.3.0`，在 DSH 0.3.0-rc.2 / Node 22+ / Python 3.12+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。`0.2.1` 是安全加固版，`0.3.0` 是 DSH 原生集成版（locale 服务、Config schema、宿主图标与 token），见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -58,14 +58,26 @@
 
 ## 环境要求
 
-- DeepSeek Harness，支持 bundle（`>=0.3.0-rc.1 <0.4.0`）。
+- DeepSeek Harness，支持 bundle（`>=0.3.0-rc.2 <0.4.0`）。
 - Node.js 22+（构建插件，pnpm 11）。
 - Python 3.10+（broker 仅用标准库；3.12+ 实测）。
 - KeePassXC CLI 2.7+ 在 `PATH` 上，或在 `config.json:keepassxc_cli` 填绝对路径。
 - Windows 才能用 DPAPI 快速解锁与锁屏/唤醒检测；其他平台手动解锁、无 DPAPI/Windows 监测。
-- peer 依赖 `@deepseek-ai/dsh-tools` 与 `react` 由 DSH 运行时解析。
+- peer 依赖 `@deepseek-ai/dsh-tools`、`@deepseek-ai/schemastery` 与 `react` 由 DSH 运行时解析。
 
 ## 快速开始
+
+### 从 Release 安装（推荐，无需构建）
+
+1. 在 DeepSeek Harness 打开 **插件 → 添加插件**。
+2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/latest/download/dsh-credential-bridge-0.3.0.tgz`；开发时可改填本地克隆目录。
+3. 启用 **凭证桥**（`dsh-credential-bridge`）。bundle 页会显示详情插图和来源位置。
+4. 在已安装包目录（或你的克隆目录）里从 `broker/config.example.json` 复制出 `broker/config.json`，填好 `database` 与 `keepassxc_cli`，然后在面板里启动 broker。
+5. 点左侧栏 **凭证桥** 打开并解锁。
+
+Host 的 `Config` schema 声明了 6 个可选的 volatile 行字段：`brokerDir`、`brokerConfig`、`stateDir`、`python`、`port`、`database`。可在 profile 的 `cordis.patch.yml` 该行 `config:` 或配置编辑器里设置；默认值与环境变量回退见下。
+
+### 从本地克隆安装（开发）
 
 ### 1. 克隆与构建
 
@@ -120,7 +132,7 @@ python broker/kp.py totp "<条目>"
 python broker/kp.py audit verify
 ```
 
-### 4. 安装 DSH 插件（本地 bundle）
+### 4. 安装 DSH 插件（从本地克隆目录）
 
 在 DeepSeek Harness 的 **插件** 管理器里选择安装本地 bundle，指向克隆目录；启用 `dsh-credential-bridge`，然后点左侧栏 **凭证桥 / Credential bridge**。
 

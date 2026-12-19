@@ -178,16 +178,20 @@ export function CredentialsTab({ status, onOpenTab, onToast }: TabProps) {
   const allItems = items || [];
   const shownItems = allItems.slice(0, visibleCount);
   const hasMore = allItems.length > shownItems.length;
+  let summary: string = t.loading;
+  if (items) {
+    summary =
+      allItems.length > PAGE_SIZE
+        ? fmt(t.entriesShowing, { shown: shownItems.length, total: allItems.length })
+        : fmt(t.entriesCount, { n: count });
+  }
 
   return (
     <div className="kpb-card">
       <div className="kpb-card-head wrap">
         <div>
           <h2 className="kpb-h2">{t.tabCredentials}</h2>
-          <div className="kpb-hint">
-            {items ? fmt(t.entriesCount, { n: count }) : t.loading}
-            {truncated ? t.entriesTruncated : ""}
-          </div>
+          <div className="kpb-hint">{summary}{truncated ? t.entriesTruncated : ""}</div>
         </div>
         <div className="kpb-toolbar">
           <input

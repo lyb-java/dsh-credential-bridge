@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-19
+
+Native DSH integration pass: the bundle now uses the Client locale service, declares a Host Config schema, and follows the host component and artwork conventions.
+
+### Added
+
+- **Client locale service**: the Client entry injects `locale`, registers its `zh` / `en` dictionaries under the `dsh-credential-bridge` namespace via `ctx.locale.register`, and every component follows `ctx.locale.getLocale().active` through `ctx.locale.subscribe`. Switching DSH's language (Settings → General → Language) updates the sidebar label and all six tabs live without a reload; `<html lang>` is only a fallback when no locale service is mounted. Slot registrations carry `locale: "dsh-credential-bridge"`; `dsh.client.inject` orders `@deepseek-ai/dsh-client-locale`.
+- **Host `Config` schema** (`@deepseek-ai/schemastery`): optional volatile fields `brokerDir`, `brokerConfig`, `stateDir`, `python`, `port`, `database`. `cordis_inspect Config.listConfigs` now reports `status: "schema"` with descriptions. `apply` reads the volatile `{get()}` wrappers through a live getter view, so edits apply on the next broker operation. Invalid types (for example a string port) fail validation with the JSON path.
+- **Release install path** in the READMEs: install the GitHub Release tarball directly from **Plugins → Add plugin** without cloning or building.
+- New peer/dev dependency `@deepseek-ai/schemastery` (bundled with DSH).
+
+### Changed
+
+- **Switches mirror the host `Switch`**: 36×20 track, 16px thumb, `--dsw-alias-brand-primary` ON track, `--dsw-alias-border-l3` OFF track, `--dsw-alias-label-primary-foreground` ON thumb, `--dsw-alias-switch-thumb` OFF thumb, and a 16px thumb translation. The 0.2.2/0.2.3 success-green + literal dark knob was not theme-token-only and deviated from host switches in light themes.
+- **Primary buttons** use the host's filled style: `brand-primary` background, `label-primary-foreground` text and an inverse spinner.
+- **Icon artwork**: original 36×36 transparent key glyph (same silhouette as the sidebar icon), replacing the 64×64 gradient tile per DSH artwork guidelines; decoded as 36×36 in the Plugins page.
+- `engines.dsh` lower bound is the verified runtime, `>=0.3.0-rc.2 <0.4.0-0`; READMEs updated to 0.3.0.
+
+### Fixed
+
+- UX review follow-ups: the Credentials header now reads "Showing 50 of 163 entries" when the list is paged (previously only the total, with Show more at the very end); the tab strip no longer shows a phantom vertical scrollbar; the approval-mode select is disabled while unknown-host approval is off; the runtime badge reads "broker v2.0" so it is not mistaken for the plugin version; the error disclosure summary is localized; the Credentials toolbar keeps Search and Refresh on one row on desktop.
+
+### Verified
+
+- `pnpm typecheck`, `pnpm build`, `pnpm test` (host routes, tool smoke, secret scan, pack check).
+- Live DSH 0.3.0-rc.2: locale switched to English and back (sidebar label + page text), `cred_status` still works after the Config rollout, `cordis_inspect` reports the Config schema, icon decodes at 36×36, bundle detail page shows v0.3.0 and the detail image.
+
 ## [0.2.3] — 2026-12-19
 
 Follow-up to 0.2.2 from an independent review.

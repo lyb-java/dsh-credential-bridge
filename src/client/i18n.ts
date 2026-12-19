@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 
 export type Lang = "zh" | "en";
+/** Locale namespace registered with the DSH Client locale service. */
+export const NS = "dsh-credential-bridge";
 
-const zh = {
+export const zh = {
   title: "凭证桥",
   subtitle: "AI 只可用，不可见 · Credential bridge",
   loading: "正在读取凭证桥状态…",
@@ -94,6 +96,7 @@ const zh = {
   auditRange: "显示最近 {n} 条（最多 40 条）",
   auditLoadFailed: "读取审计失败",
   advanced: "高级信息（配置文件键名）",
+  errorDetails: "错误详情",
   advancedHint: "在凭证桥 config.json 的 policy / security 里修改：host_enforcement（严格/宽松）、approve_unknown_hosts（是否审批未知主机）、approval_mode（tk=桌面弹窗，dsh=DSH 审批卡）、security.idle_lock_minutes（无操作多少分钟后自动锁定）。启用审批卡需 approve_unknown_hosts=true 且 approval_mode=\"dsh\"。",
   allowUntilLockScoped: "锁定前一直允许 {host}",
   approvalStale: "正在等待 broker 响应…",
@@ -239,7 +242,7 @@ const zh = {
   diagPythonUnknown: "未找到可用的 Python 3",
 };
 
-const en: typeof zh = {
+export const en: typeof zh = {
   title: "Credential bridge",
   subtitle: "AI can use secrets, never read them",
   loading: "Reading credential bridge status…",
@@ -331,6 +334,7 @@ const en: typeof zh = {
   auditRange: "Showing the most recent {n} records (max 40)",
   auditLoadFailed: "Could not load the audit log",
   advanced: "Advanced (config keys)",
+  errorDetails: "Error details",
   advancedHint: "In the broker's config.json policy / security: host_enforcement (strict/permissive), approve_unknown_hosts, approval_mode (tk=desktop dialog, dsh=DSH card), security.idle_lock_minutes. Approval cards need approve_unknown_hosts=true and approval_mode=\"dsh\".",
   allowUntilLockScoped: "Allow {host} until lock",
   approvalStale: "Waiting for the broker…",
@@ -478,6 +482,38 @@ const en: typeof zh = {
 
 export const STRINGS: Record<Lang, typeof zh> = { zh, en };
 
+interface LocaleRuntimeLike {
+  getLocale(): { active?: string };
+  subscribe(listener: () => void): () => void;
+}
+
+let localeRuntime: LocaleRuntimeLike | null = null;
+
+/** Attach the DSH Client locale service (called from the Client entry's apply). */
+export function bindLocale(runtime: unknown): void {
+  const r = runtime as LocaleRuntimeLike | null | undefined;
+  if (r && typeof r.getLocale === "function" && typeof r.subscribe === "function") localeRuntime = r;
+}
+
+export function unbindLocale(runtime: unknown): void {
+  if (localeRuntime === runtime) localeRuntime = null;
+}
+
+function runtimeLang(): Lang | null {
+  try {
+    const active = localeRuntime?.getLocale()?.active;
+    if (!active) return null;
+    return String(active).toLowerCase().startsWith("zh") ? "zh" : "en";
+  } catch {
+    return null;
+  }
+}
+
+/** Active language: the DSH locale service when mounted, the page language otherwise. */
+export function currentLang(): Lang {
+  return runtimeLang() ?? detectLang();
+}
+
 export function detectLang(): Lang {
   try {
     const l = (document.documentElement.lang || navigator.language || "zh").toLowerCase();
@@ -488,8 +524,27 @@ export function detectLang(): Lang {
 }
 
 export function useLang(): Lang {
-  const [lang, setLang] = useState<Lang>(detectLang);
+  const [lang, setLang] = useState<Lang>(() => currentLang());
   useEffect(() => {
+    const runtime = localeRuntime;
+    if (runtime) {
+      const read = () => setLang(currentLang());
+      read();
+      let off: (() => void) | undefined;
+      try {
+        off = runtime.subscribe(read);
+      } catch {
+        off = undefined;
+      }
+      return () => {
+        try {
+          off?.();
+        } catch {
+          /* already disposed by the service */
+        }
+      };
+    }
+    // Without a locale service (tests / standalone), follow <html lang> changes.
     let alive = true;
     const read = () => {
       if (alive) setLang(detectLang());

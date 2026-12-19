@@ -1,16 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Credential bridge">
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Credential bridge">
   <defs>
-    <linearGradient id="kpb-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0f172a"/>
-      <stop offset="1" stop-color="#1e3a5f"/>
-    </linearGradient>
-    <linearGradient id="kpb-key" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7dd3fc"/>
+    <linearGradient id="kpb-key" x1="7" y1="7" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60a5fa"/>
       <stop offset="1" stop-color="#38bdf8"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#kpb-bg)"/>
-  <circle cx="24" cy="37" r="9" fill="none" stroke="url(#kpb-key)" stroke-width="4.2"/>
-  <circle cx="24" cy="37" r="2.4" fill="#7dd3fc"/>
-  <path d="M30.6 30.4 48 13M39.5 21.5l6 6M35 26l4.6 4.6" fill="none" stroke="url(#kpb-key)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="url(#kpb-key)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12.15" cy="23.85" r="5.4"/>
+    <path d="M16.13 19.88 29.25 6.75"/>
+    <path d="m24.3 11.7 3.75 3.75M20.4 15.6l3.15 3.15"/>
+  </g>
 </svg>

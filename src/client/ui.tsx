@@ -157,9 +157,11 @@ export function ToastHost({ toast, onClose }: { toast: ToastMessage | null; onCl
 }
 
 export function ErrorDetails({ text }: { text: string }) {
+  const lang = useLang();
+  const t = STRINGS[lang];
   return (
     <details className="kpb-err-details">
-      <summary>Details</summary>
+      <summary>{t.errorDetails}</summary>
       <pre>{text}</pre>
     </details>
   );

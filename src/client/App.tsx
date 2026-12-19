@@ -100,7 +100,7 @@ export function BridgePage() {
             <span className={`kpb-dot ${stateDot}`} />
             {stateText}
           </span>
-          {online && status?.health?.version ? <span className="kpb-badge quiet">v{status.health.version}</span> : null}
+          {online && status?.health?.version ? <span className="kpb-badge quiet">broker v{status.health.version}</span> : null}
           <button
             className="kpb-btn icon"
             type="button"

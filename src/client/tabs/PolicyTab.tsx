@@ -288,6 +288,7 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
             <select
               id="kpb-approval-mode"
               className="kpb-select"
+              disabled={!draft.approve_unknown_hosts}
               value={draft.approval_mode}
               onChange={(e) => edit({ approval_mode: e.target.value === "dsh" ? "dsh" : "tk" })}
             >

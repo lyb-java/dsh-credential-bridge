@@ -1,9 +1,59 @@
-import { BrokerClient } from "./broker-client";
+import Schema from "@deepseek-ai/schemastery";
+import { BrokerClient, type BridgePluginConfig } from "./broker-client";
 import { makeRoutes, bridgeAuthRejection, sameOriginRequest } from "./routes";
 import { registerTools } from "./tools";
 
 /** Required services for the capabilities this plugin always provides. */
 export const inject = ["tools"];
+
+/**
+ * Row configuration for this bundle. Every field is optional and marked
+ * volatile so the DSH Plugins page can edit it in place; BrokerClient reads
+ * the live values through the getter view built by livePluginConfig().
+ */
+export const Config = Schema.object({
+  brokerDir: Schema.string()
+    .description("Directory containing kp-broker.py (default: the bundle's own broker/ directory).")
+    .volatile(),
+  brokerConfig: Schema.string()
+    .description("Path to broker config.json (default: <brokerDir>/config.json).")
+    .volatile(),
+  stateDir: Schema.string()
+    .description("Directory for the broker token, DPAPI blob, audit log and broker.log (default: %LOCALAPPDATA%/kp-broker).")
+    .volatile(),
+  python: Schema.string()
+    .description("Python 3 interpreter used to start the broker (default: auto-discovery).")
+    .volatile(),
+  port: Schema.number()
+    .description("Broker port override (default: config.json port, or 18765).")
+    .volatile(),
+  database: Schema.string()
+    .description("Override the KeePassXC vault path passed to the broker (--database).")
+    .volatile(),
+});
+
+const CONFIG_KEYS = ["brokerDir", "brokerConfig", "stateDir", "python", "port", "database"] as const;
+
+function configValue(value: unknown): unknown {
+  const v = value as { get?: () => unknown } | undefined;
+  return v && typeof v.get === "function" ? v.get() : value;
+}
+
+/**
+ * Volatile fields arrive as {get()} wrappers. Hand BrokerClient a property-getter
+ * view so edits made in the Plugins page apply on the next broker operation.
+ */
+function livePluginConfig(config: unknown): BridgePluginConfig {
+  const source = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of CONFIG_KEYS) {
+    Object.defineProperty(out, key, {
+      enumerable: true,
+      get: () => configValue(source[key]),
+    });
+  }
+  return out as BridgePluginConfig;
+}
 
 /**
  * Host half of dsh-credential-bridge.
@@ -15,7 +65,7 @@ export const inject = ["tools"];
  *   admitted by DSH's own connection service and must be same-origin POSTs.
  */
 export function apply(ctx: any, config: any = {}): void {
-  const client = new BrokerClient(config || {});
+  const client = new BrokerClient(livePluginConfig(config));
   registerTools(ctx, client);
 
   // Optional human-only slash commands. They are never exposed as tools and

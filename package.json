@@ -1,6 +1,6 @@
 {
   "name": "dsh-credential-bridge",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": false,
   "type": "module",
   "packageManager": "pnpm@11.22.0",
@@ -52,6 +52,7 @@
     "docs/DETAIL.zh.md",
     "docs/preview.svg",
     "tests/host-routes.test.mjs",
+    "tests/config-schema.test.mjs",
     "tests/test_kp_v2.py",
     "cordis.patch.yml",
     "locale/*.json",
@@ -69,19 +70,20 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/host-routes.test.mjs && node scripts/tool-smoke.mjs && node scripts/secret-scan.mjs && node scripts/pack-check.mjs",
-    "test:host": "node tests/host-routes.test.mjs && node scripts/tool-smoke.mjs",
+    "test": "node tests/host-routes.test.mjs && node tests/config-schema.test.mjs && node scripts/tool-smoke.mjs && node scripts/secret-scan.mjs && node scripts/pack-check.mjs",
+    "test:host": "node tests/host-routes.test.mjs && node tests/config-schema.test.mjs && node scripts/tool-smoke.mjs",
     "test:broker": "python tests/test_kp_v2.py",
     "secret-scan": "node scripts/secret-scan.mjs",
     "pack-check": "node scripts/pack-check.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "^3.18.1",
     "react": "^18.2.0 || ^19.0.0"
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+      "dsh": ">=0.3.0-rc.2 <0.4.0-0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -90,6 +92,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-renderer"
       ]
     }
@@ -97,6 +100,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
+    "@deepseek-ai/schemastery": "^3.20.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
