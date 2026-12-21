@@ -9,7 +9,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { BrokerClient } from "../lib/index.js";
 import { validatePackFiles } from "../scripts/pack-check.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,6 +17,17 @@ const KP_JS = path.join(ROOT, "lib", "kp.js");
 const MASTER = "kp-unit-master-2026";
 const DEMO_PW = "unit-Secret-9xQ!";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Approval timers are intentionally unref()'d so a pending prompt cannot keep
+// a broker process alive during shutdown. Tests that wait for a real timeout
+// therefore need a referenced handle of their own (matters on Node 22/Linux).
+const keepLoopAlive = async (fn) => {
+  const keepAlive = setInterval(() => {}, 250);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(keepAlive);
+  }
+};
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kpb-unit-"));
 const fakeCli = path.join(tmp, "keepassxc-cli.exe");
@@ -253,7 +263,7 @@ test("unit: DSH approval queue, deny/timeout, lock race and history", async () =
   await p;
   assert.equal(result[0], false);
   assert.equal(b.decideApproval("nope", "whatever"), false);
-  [denied, why] = await b.authorizeHost("demo", "slow.example", "http", "GET slow");
+  [denied, why] = await keepLoopAlive(() => b.authorizeHost("demo", "slow.example", "http", "GET slow"));
   assert.equal(denied, false);
   assert.match(why, /拒绝/);
   assert.deepEqual(b.listApprovals(), []);
@@ -519,7 +529,7 @@ test("unit: DSH approvals timeout leaves deny history", async () => {
   const unitState = path.join(tmp, "unit-state-6");
   const vault = makeVault(cfg2);
   const b = new mod.Broker(cfg2, vault, "tok", new mod.AuditLog(unitState), unitState);
-  const [ok, why] = await b.authorizeHost("demo", "novel.example", "http", "GET x");
+  const [ok, why] = await keepLoopAlive(() => b.authorizeHost("demo", "novel.example", "http", "GET x"));
   assert.equal(ok, false);
   assert.match(why, /拒绝/);
   assert.deepEqual(b.listApprovals(), []);
@@ -677,78 +687,4 @@ test("unit: pack gate rejects sensitive or unexpected files inside src/ and lib/
   assert.ok(report.unexpected.includes("lib/extra.bin"));
   assert.ok(!report.violations.includes("src/broker/config.ts"));
   assert.ok(!report.unexpected.includes("src/broker/config.ts"));
-});
-
-test("unit: BrokerClient and CLI settle on truncated responses and honour AbortSignal", async () => {
-  const state = path.join(tmp, "client-state");
-  fs.mkdirSync(state, { recursive: true });
-  let slowClosed = false;
-  const server = http.createServer((req, res) => {
-    if (req.url === "/partial" || req.headers.authorization === "Bearer cli-token") {
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "100" });
-      res.write('{"ok":');
-      setTimeout(() => res.destroy(), 20);
-      return;
-    }
-    if (req.url === "/slow") {
-      res.on("close", () => (slowClosed = true));
-      return; // never answer
-    }
-    const body = JSON.stringify({ ok: true, version: "3.0.0", locked: true });
-    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
-    res.end(body);
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
-  fs.writeFileSync(path.join(state, "token"), "client-token");
-  const cfgPath = path.join(state, "config.json");
-  fs.writeFileSync(cfgPath, JSON.stringify({
-    host: "127.0.0.1", port, database: path.join(tmp, "absent.kdbx"),
-    keepassxc_cli: "keepassxc-cli", index_file: path.join(tmp, "index.md"),
-  }));
-  const client = new BrokerClient({ stateDir: state });
-  const withTimeout = (p, ms) =>
-    Promise.race([p, sleep(ms).then(() => ({ timeout: true }))]);
-  const runNode = (args, env, timeoutMs = 5000) =>
-    new Promise((resolve) => {
-      const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (d) => (stdout += d));
-      child.stderr.on("data", (d) => (stderr += d));
-      const timer = setTimeout(() => child.kill(), timeoutMs);
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        resolve({ status: code, stdout, stderr });
-      });
-      child.on("error", (e) => {
-        clearTimeout(timer);
-        resolve({ status: null, stdout, stderr: stderr + String(e) });
-      });
-    });
-  try {
-    const ac = new AbortController();
-    const slow = client.call("GET", "/slow", undefined, 5000, ac.signal);
-    setTimeout(() => ac.abort(), 60);
-    const aborted = await withTimeout(slow, 1500);
-    assert.equal(aborted.timeout, undefined, "aborted call must settle promptly");
-    assert.equal(aborted.status, 0);
-    assert.equal(aborted.aborted, true);
-    assert.match(aborted.error, /取消/);
-    await sleep(100);
-    assert.equal(slowClosed, true, "client abort must close the broker-side request");
-
-    const truncated = await withTimeout(client.call("GET", "/partial", undefined, 3000), 2000);
-    assert.equal(truncated.timeout, undefined, "truncated response must settle promptly");
-    assert.equal(truncated.status, 0);
-    assert.match(truncated.error, /响应|中止|不完整|中断|socket|hang/i);
-
-    fs.writeFileSync(path.join(state, "token"), "cli-token");
-    const cli = await runNode([KP_JS, "status"], { ...process.env, KP_STATE_DIR: state });
-    assert.notEqual(cli.status, null, "CLI must not hang on a truncated response");
-    assert.notEqual(cli.status, 0);
-    assert.match(cli.stderr, /连不上|响应|中止|不完整|中断|连接/);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
 });

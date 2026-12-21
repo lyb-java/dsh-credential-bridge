@@ -187,7 +187,7 @@ pnpm test               # 以上全部（Linux 自动跳过 Windows 集成）
 
 `tests/broker.test.mjs` 覆盖：列表/脱敏、主机策略、HTTP 能力与重定向限制、TOTP 错误、Node CLI、审计哈希链（含旧 Python 浮点写法兼容与篡改定位）、审批/授权/历史、空闲与会话锁、策略保存/热加载、锁定/解锁、DPAPI 记住/自动解锁/忘记、失败锁定、导出 XML 元数据解析、**凭证库路径切换（锁定、清 DPAPI、备份、非法路径拒绝）**。所有测试用临时库、临时状态目录、临时回环端口，不碰真实库与生产端口 18765。
 
-`tests/broker-unit.test.mjs` 是不需要 KeePassXC 的纯单测（配置默认值与 `keepassxc_cli` 解析、SSH 选项解析、策略/审批代次、锁与在途操作取消、配置重载/回滚、请求守卫、截断响应与 AbortSignal、打包门禁），Linux CI 也会执行；`tests/tool-contract.test.mjs` 校验六个 DSH 工具转发 `exec.signal`。Windows + KeePassXC 的 `tests/broker.test.mjs` 负责真实 CLI/DPAPI 集成。
+`tests/broker-unit.test.mjs` 是不需要 KeePassXC、也不需要安装 Host 依赖包的纯单测（配置默认值与 `keepassxc_cli` 解析、SSH 选项解析、策略/审批代次、锁与在途操作取消、配置重载/回滚、请求守卫、打包门禁），Linux CI 也会执行；Host 侧 `BrokerClient`/CLI 的截断响应与 `AbortSignal` 回归在 `tests/runtime.test.mjs`；`tests/tool-contract.test.mjs` 校验六个 DSH 工具转发 `exec.signal`。Windows + KeePassXC 的 `tests/broker.test.mjs` 负责真实 CLI/DPAPI 集成。
 
 CI 在 Ubuntu 跑类型/构建/单测/secret scan/pack check；Windows 安装 KeePassXC 后跑完整 broker 集成测试。
 

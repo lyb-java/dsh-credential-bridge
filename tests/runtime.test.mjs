@@ -7,12 +7,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BrokerClient, resolveConfig, resolvePaths } from "../lib/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KP_JS = path.join(ROOT, "lib", "kp.js");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kpb-runtime-test-"));
 const state = path.join(tmp, "state");
 fs.mkdirSync(state, { recursive: true });
@@ -244,6 +245,83 @@ try {
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// BrokerClient and CLI must settle on truncated responses and honour AbortSignal.
+{
+  const ctmp = fs.mkdtempSync(path.join(os.tmpdir(), "kpb-runtime-client-"));
+  const cstate = path.join(ctmp, "client-state");
+  fs.mkdirSync(cstate, { recursive: true });
+  let slowClosed = false;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/partial" || req.headers.authorization === "Bearer cli-token") {
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "100" });
+      res.write('{"ok":');
+      setTimeout(() => res.destroy(), 20);
+      return;
+    }
+    if (req.url === "/slow") {
+      res.on("close", () => (slowClosed = true));
+      return; // never answer
+    }
+    const body = JSON.stringify({ ok: true, version: "3.0.0", locked: true });
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+    res.end(body);
+  });
+  const withTimeout = (p, ms) =>
+    Promise.race([p, sleep(ms).then(() => ({ timeout: true }))]);
+  const runNode = (args, env, timeoutMs = 5000) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      const timer = setTimeout(() => child.kill(), timeoutMs);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ status: code, stdout, stderr });
+      });
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        resolve({ status: null, stdout, stderr: stderr + String(e) });
+      });
+    });
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+    fs.writeFileSync(path.join(cstate, "token"), "client-token");
+    fs.writeFileSync(path.join(cstate, "config.json"), JSON.stringify({
+      host: "127.0.0.1", port, database: path.join(ctmp, "absent.kdbx"),
+      keepassxc_cli: "keepassxc-cli", index_file: path.join(ctmp, "index.md"),
+    }));
+    const client = new BrokerClient({ stateDir: cstate });
+
+    const ac = new AbortController();
+    const slow = client.call("GET", "/slow", undefined, 5000, ac.signal);
+    setTimeout(() => ac.abort(), 60);
+    const aborted = await withTimeout(slow, 1500);
+    assert.equal(aborted.timeout, undefined, "aborted call must settle promptly");
+    assert.equal(aborted.status, 0);
+    assert.equal(aborted.aborted, true);
+    assert.match(aborted.error, /取消/);
+    await sleep(100);
+    assert.equal(slowClosed, true, "client abort must close the broker-side request");
+
+    const truncated = await withTimeout(client.call("GET", "/partial", undefined, 3000), 2000);
+    assert.equal(truncated.timeout, undefined, "truncated response must settle promptly");
+    assert.equal(truncated.status, 0);
+    assert.match(truncated.error, /响应|中止|不完整|中断|socket|hang/i);
+
+    fs.writeFileSync(path.join(cstate, "token"), "cli-token");
+    const cli = await runNode([KP_JS, "status"], { ...process.env, KP_STATE_DIR: cstate });
+    assert.notEqual(cli.status, null, "CLI must not hang on a truncated response");
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /连不上|响应|中止|不完整|中断|连接/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(ctmp, { recursive: true, force: true });
+  }
 }
 
 console.log("runtime tests passed");
