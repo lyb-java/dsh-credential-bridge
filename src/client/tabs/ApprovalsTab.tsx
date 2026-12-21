@@ -65,7 +65,6 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
 
   useEffect(() => {
     if (!online) return;
-    void load(false);
     let id: number | null = null;
     const startPolling = () => {
       if (id !== null) return;
@@ -78,7 +77,10 @@ export function ApprovalsTab({ status, onOpenTab, onToast }: TabProps) {
       window.clearInterval(id);
       id = null;
     };
-    startPolling();
+    if (document.visibilityState === "visible") {
+      void load(false);
+      startPolling();
+    }
     const onVis = () => {
       if (document.visibilityState === "visible") {
         void load(true);

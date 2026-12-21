@@ -39,6 +39,11 @@ function errorText(e: any): string {
   return String(e?.message || e);
 }
 
+/** Authorization failures caused by a lock or vault-generation change are 423, not policy denials. */
+function lockedDenial(why: string | null | undefined): boolean {
+  return /^凭证库(?:已锁定|在(?:授权|审批)期间已锁定或重新解锁)/.test(String(why || ""));
+}
+
 async function readBody(req: http.IncomingMessage): Promise<any> {
   const rawLen = req.headers["content-length"];
   const n = Number(rawLen || 0);
@@ -663,7 +668,7 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         if (!allowed) {
           if (signal.aborted) return;
           b.audit({ action: "exec", entry, argv, blocked: why });
-          send(res, 403, { error: why });
+          send(res, lockedDenial(why) ? 423 : 403, { error: why });
           return;
         }
       }
@@ -685,6 +690,7 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         b.audit({ action: "exec", entry, argv, rc: r.rc, out_len: out.length, err_len: err.length });
         send(res, 200, { rc: r.rc, stdout: out, stderr: err });
       } catch (e) {
+        if (signal.aborted) return;
         if (e instanceof NotFoundError) {
           b.audit({ action: "exec", entry, argv, error: errorText(e) });
           send(res, 404, { error: `条目不存在或无密码字段: ${errorText(e)}` });
@@ -724,7 +730,7 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
       if (!allowed) {
         if (signal.aborted) return;
         b.audit({ action: "http", entry, method, host, blocked: why });
-        send(res, 403, { error: why });
+        send(res, lockedDenial(why) ? 423 : 403, { error: why });
         return;
       }
       const vaultRef = b.vault;

@@ -659,6 +659,50 @@ test("unit: HTTP request guard rejects Origin/Host/auth/method", async () => {
   }
 });
 
+test("unit: a locked vault surfaces as 423 on exec/http, not a policy 403", async () => {
+  const state = path.join(tmp, "locked-denial-state");
+  const cfg = baseCfg({ database: path.join(tmp, "absent.kdbx") });
+  const vault = new mod.Vault(cfg, [], null); // no master password: locked
+  const b = new mod.Broker(cfg, vault, "locked-token", new mod.AuditLog(state), state);
+  const server = mod.createBrokerServer(b, () => {});
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const post = (pathName, payload) =>
+    new Promise((resolve) => {
+      const body = Buffer.from(JSON.stringify(payload));
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: pathName,
+          method: "POST",
+          headers: {
+            Authorization: "Bearer locked-token",
+            "Content-Type": "application/json",
+            "Content-Length": body.length,
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+        },
+      );
+      req.on("error", (e) => resolve({ status: 0, error: e }));
+      req.end(body);
+    });
+  try {
+    let r = await post("/exec", { entry: "demo", argv: ["curl", "http://127.0.0.1/x"] });
+    assert.equal(r.status, 423, JSON.stringify(r.json));
+    assert.match(r.json.error, /锁定/);
+    r = await post("/http", { entry: "demo", url: "http://127.0.0.1/x" });
+    assert.equal(r.status, 423, JSON.stringify(r.json));
+    assert.match(r.json.error, /锁定/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("unit: pack gate rejects sensitive or unexpected files inside src/ and lib/", () => {
   const report = validatePackFiles([
     "src/broker/config.ts",

@@ -189,7 +189,7 @@ pnpm test               # everything (Windows integration auto-skips on Linux)
 
 CI runs type/build/unit/secret-scan/pack-check on Ubuntu, and the full broker integration suite on Windows with KeePassXC installed.
 
-The release was also verified in a real browser against an isolated DSH web profile and a throwaway vault: unlock, credentials/TOTP, a real DSH approval card (Escape focus scope, deny, allow once, until-lock grant reuse and revoke), the degraded-status banner, hidden polling pause, and out-of-order approvals responses.
+The release was also verified in a real browser against an isolated DSH web profile and a throwaway vault: unlock, credentials/TOTP, a real DSH approval card (Escape focus scope, deny, allow once, until-lock grant reuse and revoke), the degraded-status banner, hidden polling pause, out-of-order approvals responses, and credentials scrolling/pagination through 163 entries.
 
 ## Limitations
 

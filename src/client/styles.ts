@@ -13,6 +13,9 @@ export const CSS = `
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   line-height: 1.55;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .kpb-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
 .kpb-logo {

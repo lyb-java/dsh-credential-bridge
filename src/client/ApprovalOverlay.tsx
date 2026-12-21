@@ -102,7 +102,7 @@ export function ApprovalOverlay() {
 
   useEffect(() => {
     alive.current = true;
-    void poll();
+    if (document.visibilityState !== "hidden") void poll();
     const onVis = () => {
       const isVisible = document.visibilityState === "visible";
       setVisible(isVisible);
