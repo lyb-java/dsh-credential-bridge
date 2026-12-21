@@ -703,6 +703,80 @@ test("unit: a locked vault surfaces as 423 on exec/http, not a policy 403", asyn
   }
 });
 
+test("unit: POST /secret is authenticated, lock-aware, auditable and never logs the password", async () => {
+  const state = path.join(tmp, "secret-release-state");
+  const cfg = baseCfg({ database: path.join(tmp, "absent.kdbx") });
+  const vault = makeVault(cfg);
+  vault.secret = async (entry) => {
+    if (entry !== "db/app") throw new Error("not found");
+    return DEMO_PW;
+  };
+  const b = new mod.Broker(cfg, vault, "secret-token", new mod.AuditLog(state), state);
+  const server = mod.createBrokerServer(b, () => {});
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const post = (payload, token = "secret-token") =>
+    new Promise((resolve) => {
+      const body = Buffer.from(JSON.stringify(payload));
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/secret",
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+            "Content-Length": body.length,
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode,
+              headers: res.headers,
+              json: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+            }),
+          );
+        },
+      );
+      req.on("error", (e) => resolve({ status: 0, error: e }));
+      req.end(body);
+    });
+  try {
+    let r = await post({ entry: "db/app", consumer: "jdbc-mcp-guard", connection: "app", host: "db.local" });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.password, DEMO_PW);
+    assert.equal(r.headers["cache-control"], "no-store");
+
+    const auditRaw = fs.readFileSync(path.join(state, "audit.log"), "utf8");
+    assert.match(auditRaw, /"action":"secret-release"/);
+    assert.match(auditRaw, /"consumer":"jdbc-mcp-guard"/);
+    assert.ok(!auditRaw.includes(DEMO_PW), "password must never enter the audit log");
+
+    r = await post({ entry: "db/app" }, "wrong-token");
+    assert.equal(r.status, 401);
+    r = await post({ entry: "-bad" });
+    assert.equal(r.status, 400);
+
+    b.cfg.security.allow_secret_release = false;
+    r = await post({ entry: "db/app" });
+    assert.equal(r.status, 403, JSON.stringify(r.json));
+    assert.match(r.json.error, /禁用/);
+    b.cfg.security.allow_secret_release = true;
+
+    vault.lock();
+    r = await post({ entry: "db/app" });
+    assert.equal(r.status, 423, JSON.stringify(r.json));
+    assert.match(r.json.error, /锁定/);
+    assert.ok(!JSON.parse(fs.readFileSync(path.join(state, "audit.log"), "utf8").trim().split("\n").pop()).error?.includes(DEMO_PW));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("unit: pack gate rejects sensitive or unexpected files inside src/ and lib/", () => {
   const report = validatePackFiles([
     "src/broker/config.ts",

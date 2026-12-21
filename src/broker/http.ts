@@ -10,7 +10,7 @@ import { NotFoundError, ValidationError, VaultLockedError } from "./errors";
 import { extractDestinationsStrict, normHost, progKey, urlHost, validateArgv } from "./security";
 import { redactAll, localStamp } from "./util";
 
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 
 export function brokerVersion(): string {
   return VERSION;
@@ -863,6 +863,58 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
       } finally {
         signal.removeEventListener("abort", forwardAbort);
         vaultRef.endOperation(op);
+      }
+      return;
+    }
+    if (pathname === "/secret") {
+      // Loopback + bearer token + unlocked vault only. This is an internal
+      // integration endpoint for trusted local consumers such as
+      // jdbc-mcp-guard; it is deliberately NOT exposed as a DSH tool, slash
+      // command or CLI verb. The returned password is never written to audit.
+      const entry = String(body.entry || "").trim();
+      const consumer = String(body.consumer || "").trim().slice(0, 80) || "unknown";
+      const connection = String(body.connection || "").trim().slice(0, 120);
+      const host = String(body.host || "").trim().slice(0, 200);
+      const blockedAudit = (why: string): void => {
+        b.audit({ action: "secret-release", entry, consumer, connection, host, ok: false, error: why });
+      };
+      if (b.cfg?.security?.allow_secret_release === false) {
+        blockedAudit("disabled");
+        send(res, 403, { error: "凭证密码释放已被禁用（config.json security.allow_secret_release=false）" });
+        return;
+      }
+      if (!entry || entry.startsWith("-")) {
+        send(res, 400, { error: "缺少或非法 entry" });
+        return;
+      }
+      const vaultRef = b.vault;
+      const epoch = vaultRef.epoch;
+      try {
+        const secret = await vaultRef.secret(entry, signal);
+        if (signal.aborted) return;
+        if (b.vault !== vaultRef || vaultRef.isLocked() || vaultRef.epoch !== epoch) {
+          blockedAudit("locked");
+          send(res, 423, { error: "凭证库已锁定" });
+          return;
+        }
+        b.audit({ action: "secret-release", entry, consumer, connection, host, ok: true });
+        res.setHeader("Cache-Control", "no-store");
+        send(res, 200, { ok: true, entry, password: secret });
+      } catch (e) {
+        if (signal.aborted) return;
+        if (e instanceof NotFoundError) {
+          blockedAudit("not-found");
+          send(res, 404, { error: `条目不存在或无密码字段: ${errorText(e)}` });
+        } else if (e instanceof VaultLockedError) {
+          blockedAudit("locked");
+          send(res, 423, { error: errorText(e) });
+        } else if (e instanceof ValidationError) {
+          blockedAudit("invalid");
+          send(res, 400, { error: errorText(e) });
+        } else {
+          blockedAudit("error");
+          send(res, 500, { error: errorText(e) });
+        }
       }
       return;
     }

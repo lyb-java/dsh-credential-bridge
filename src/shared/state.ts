@@ -104,6 +104,11 @@ export function defaultBrokerConfig(): Record<string, any> {
       lock_on_resume: true,
       unlock_max_attempts: 5,
       unlock_lockout_sec: 60,
+      // Internal integration endpoint POST /secret (loopback + bearer token +
+      // unlocked vault). Set false to disable password release to trusted
+      // local consumers such as jdbc-mcp-guard; the six model tools never
+      // return passwords either way.
+      allow_secret_release: true,
     },
     policy: {
       host_enforcement: "enforce",

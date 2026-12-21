@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-21
+
+### Added
+
+- **Optional database-password integration for jdbc-mcp-guard**: the broker now exposes an internal `POST /secret` endpoint (loopback + bearer token + unlocked vault) returning the password for one entry to a trusted local consumer. It is deliberately **not** a DSH tool, slash command or `kp` CLI subcommand, so the six model-facing tools still never return passwords. Each release is audited as `secret-release` with entry/consumer/connection/host/result and never includes the password. Set `security.allow_secret_release: false` to disable the endpoint; existing configs inherit `true` from the merged defaults. Broker engine version bumps to `3.1.0` (the Host asks to restart an older worker).
+- Regression coverage: pure broker unit test covers `/secret` auth, disabled mode, locked vault (423), `Cache-Control: no-store`, and confirms the password never enters the audit log.
+
 ## [0.4.1] — 2026-12-21
 
 ### Fixed

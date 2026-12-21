@@ -327,7 +327,7 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
     await t.test("health / list / search expose metadata only", async () => {
       let r = await call("/health");
       assert.equal(r.status, 200);
-      assert.equal(r.json.version, "3.0.0");
+      assert.equal(r.json.version, "3.1.0");
       assert.equal(r.json.locked, false);
       assert.equal(r.json.entries, 2);
       assert.equal(r.json.remembered, false);
@@ -460,7 +460,7 @@ test("broker integration (Windows + KeePassXC)", { skip: process.platform !== "w
       assert.equal(r.status, 404);
       let p = await runNodeAsync([KP_JS, "status"], { ...env, KP_PORT: String(port) });
       assert.equal(p.status, 0, p.stderr);
-      assert.match(p.stdout, /3\.0\.0/);
+      assert.match(p.stdout, /3\.1\.0/);
       p = await runNodeAsync(
         [KP_JS, "http", "demo", `http://127.0.0.1:${echoPort}/cli`, "--auth", "bearer", "--json"],
         { ...env, KP_PORT: String(port) },

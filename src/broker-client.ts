@@ -54,7 +54,7 @@ const PACKAGE_ROOT = (() => {
   }
 })();
 
-const BROKER_ENGINE_VERSION = "3.0.0";
+const BROKER_ENGINE_VERSION = "3.1.0";
 
 export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
   const stateDir = resolveStateDir(cfg.stateDir);

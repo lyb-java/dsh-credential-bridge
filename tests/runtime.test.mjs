@@ -169,7 +169,7 @@ try {
   st = await client.status();
   assert.equal(st.online, true);
   assert.equal(st.health.database, newDb);
-  assert.equal(st.health.version, "3.0.0");
+  assert.equal(st.health.version, "3.1.0");
 
   // Online path change through the broker: locked, config backup, applies immediately.
   r = await client.setDatabase(oldDb);
@@ -264,7 +264,7 @@ try {
       res.on("close", () => (slowClosed = true));
       return; // never answer
     }
-    const body = JSON.stringify({ ok: true, version: "3.0.0", locked: true });
+    const body = JSON.stringify({ ok: true, version: "3.1.0", locked: true });
     res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
     res.end(body);
   });

@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.4.1`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.4.1 是 0.4.0 架构升级（Python broker 重写为同源 TypeScript/Node 引擎、每用户配置迁移、概览改凭证库路径）之后的安全与界面稳定性修复版。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.5.0`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.5.0 新增给可信本机工具（jdbc-mcp-guard）的可选 `POST /secret` 密码引用联动，六个模型工具仍不返回密码。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -56,6 +56,10 @@
 
 解锁、锁定、记住/忘记主密码、审批决定、改凭证库路径**不是工具**，AI 不能给自己授权。
 
+### 给可信本机工具的密码引用（jdbc-mcp-guard 联动）
+
+`jdbc-mcp-guard` 的连接配置可以写 `passwordRef`（条目名或对象），数据库密码就留在凭证桥的 `.kdbx` 里、配置文件中不落明文。JMG 在本机通过内部 `POST /secret` 端点取密码，只有 **回环 + 状态目录 bearer token + 凭证库已解锁** 才会成功；它不是 `cred_*` 工具、斜杠命令或 `kp` 子命令，不会出现在模型工具列表。每次释放写入审计（`action: "secret-release"`，记录条目/消费者/连接名/主机/结果，**不记录密码**）。不需要此联动时可在 `config.json` 设 `security.allow_secret_release: false` 关闭。该端点不代替数据库账号权限与连接配置本身的访问控制；同一用户信任边界见 [THREAT_MODEL.zh-CN.md](THREAT_MODEL.zh-CN.md)。
+
 ## 环境要求
 
 - DeepSeek Harness，支持 bundle（`engines.dsh` 声明 `>=0.3.0-rc.2 <0.4.0-0`）。
@@ -70,7 +74,7 @@
 ### 从 Release 安装（推荐，无需构建）
 
 1. 在 DeepSeek Harness 打开 **插件 → 添加插件**。
-2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.1/dsh-credential-bridge-0.4.1.tgz`；开发时可改填本地克隆目录。
+2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.5.0/dsh-credential-bridge-0.5.0.tgz`；开发时可改填本地克隆目录。
 3. 启用 **凭证桥**（`dsh-credential-bridge`）。bundle 页会显示详情插图和来源位置。
 4. 打开左侧栏 **凭证桥**。首次启动会在用户状态目录 `%LOCALAPPDATA%/kp-broker/config.json` 生成默认配置（旧版在包内 `broker/config.json` 的配置会自动迁移过来并保留原文件）。
 5. 如果还没配置凭证库：在概览的「凭证库文件 → 更改路径」填入你的 `.kdbx` 绝对路径并保存（broker 未启动时也能保存）。`keepassxc_cli` 可在 `%LOCALAPPDATA%/kp-broker/config.json` 里改为绝对路径（默认走 `PATH`）。
@@ -149,6 +153,7 @@ node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 | GET | `/totp?entry=` | 当前 TOTP 码与剩余秒数，写审计。 |
 | POST | `/http` | 认证 none/bearer/basic；headers/body 占位符；主机策略；响应脱敏；仅同主机重定向。 |
 | POST | `/exec` | 白名单命令 + `{secret}` 或 stdin；`argv[0]` 只是命令键；严格目标解析 + 主机策略 fail-closed；stdout/stderr 脱敏。 |
+| POST | `/secret` | 给可信本机工具（如 jdbc-mcp-guard）释放单个条目的密码；仅回环 + bearer + 已解锁；写 `secret-release` 审计但不含密码；不暴露为 DSH 工具/CLI；`security.allow_secret_release=false` 可关闭。 |
 | POST | `/unlock`、`/lock`、`/forget` | 锁定状态与 DPAPI 记住副本。 |
 | POST | `/database` | 切换凭证库路径（仅人通过 DSH 面板调用）；校验文件、备份并原子写配置、立即锁定、清空授权与 DPAPI 绑定、重建 Vault；可离线保存。 |
 | GET | `/policy` | 实时策略/安全快照 + 锁定前授权。 |
@@ -166,7 +171,7 @@ node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 ## 配置字段
 
 - `exec`：命令白名单、额外禁用参数/子串、超时；缺省时继承模板的拒绝项（`-v`、`--trace`、`--libcurl`、`-K`、`-E`、`ProxyCommand` 等）。与配置无关的最低拒绝集：curl 的 `-K/--config`、代理/重定向/改写目标/SOCKS/unix-socket 选项（短选项解析会在首个取值选项处停止，`-dK` 这类附带值不会误报）；ssh 的 `-J/-F/-D/-L/-R` 硬拒绝，`-o` 仅允许一小组安全配置项（`PKCS11Provider`、`SecurityKeyProvider`、`ProxyCommand/ProxyJump/LocalCommand/HostName/...Forward` 以及其他未知项一律 fail-closed），`-B/-b/-W/-o/-p/-s` 等选项按 OpenSSH 精确参数表解析、绝不把绑定地址或选项值误当目标；`argv[0]` 带路径一律拒绝；mysql/psql/sqlcmd 的默认主机、DSN 主机、配置文件重定向选项同样受控。
-- `security`：`idle_lock_minutes`（默认 30；0=关闭）、`auto_unlock`、`require_hello`（Windows Hello 可选）、`lock_on_lock_screen`、`lock_on_resume`、解锁失败次数/锁定秒数。
+- `security`：`idle_lock_minutes`（默认 30；0=关闭）、`auto_unlock`、`require_hello`（Windows Hello 可选）、`lock_on_lock_screen`、`lock_on_resume`、解锁失败次数/锁定秒数、`allow_secret_release`（默认 `true`；设为 `false` 关闭给可信本机工具的 `/secret` 密码释放）。
 - `policy`：`host_enforcement`（`off`/`enforce`）、`approve_unknown_hosts`、`approval_mode`（`dsh`/`tk`）、`approval_timeout_sec`（5–600）、`entry_hosts`（`{ "条目路径或标题": ["api.example.com"] }`）、`default_allow_hosts`。
 - `http`：超时与最大响应字节。
 - `ssh`：`ssh-add`/`ssh` 路径与 agent 有效期。
