@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.4.0`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.4.0 是架构升级版：Python broker 重写为与插件同源的 TypeScript/Node 引擎并随安装包分发；配置迁到每用户状态目录并兼容迁移旧 `broker/config.json`；界面不再展示脚本/Python 路径；「概览」新增凭证库文件路径设置。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.4.1`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.4.1 是 0.4.0 架构升级（Python broker 重写为同源 TypeScript/Node 引擎、每用户配置迁移、概览改凭证库路径）之后的安全与界面稳定性修复版。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -70,7 +70,7 @@
 ### 从 Release 安装（推荐，无需构建）
 
 1. 在 DeepSeek Harness 打开 **插件 → 添加插件**。
-2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.0/dsh-credential-bridge-0.4.0.tgz`；开发时可改填本地克隆目录。
+2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.1/dsh-credential-bridge-0.4.1.tgz`；开发时可改填本地克隆目录。
 3. 启用 **凭证桥**（`dsh-credential-bridge`）。bundle 页会显示详情插图和来源位置。
 4. 打开左侧栏 **凭证桥**。首次启动会在用户状态目录 `%LOCALAPPDATA%/kp-broker/config.json` 生成默认配置（旧版在包内 `broker/config.json` 的配置会自动迁移过来并保留原文件）。
 5. 如果还没配置凭证库：在概览的「凭证库文件 → 更改路径」填入你的 `.kdbx` 绝对路径并保存（broker 未启动时也能保存）。`keepassxc_cli` 可在 `%LOCALAPPDATA%/kp-broker/config.json` 里改为绝对路径（默认走 `PATH`）。
@@ -123,7 +123,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart on|off|status   # 可选 Windows 登录自启
 ```
 
-`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置。旧版本（0.3.x）安装目录里留下的 `kp.py` 副本仍可通过同一 HTTP API 当兼容客户端使用，但 0.4.0 包不再包含它，新部署不需要 Python。
+`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置。旧版本（0.3.x）安装目录里留下的 `kp.py` 副本仍可通过同一 HTTP API 当兼容客户端使用，但 0.4.x 包不再包含它，新部署不需要 Python。
 
 ### 安装 DSH 插件（从本地克隆目录）
 
@@ -190,6 +190,8 @@ pnpm test               # 以上全部（Linux 自动跳过 Windows 集成）
 `tests/broker-unit.test.mjs` 是不需要 KeePassXC、也不需要安装 Host 依赖包的纯单测（配置默认值与 `keepassxc_cli` 解析、SSH 选项解析、策略/审批代次、锁与在途操作取消、配置重载/回滚、请求守卫、打包门禁），Linux CI 也会执行；Host 侧 `BrokerClient`/CLI 的截断响应与 `AbortSignal` 回归在 `tests/runtime.test.mjs`；`tests/tool-contract.test.mjs` 校验六个 DSH 工具转发 `exec.signal`。Windows + KeePassXC 的 `tests/broker.test.mjs` 负责真实 CLI/DPAPI 集成。
 
 CI 在 Ubuntu 跑类型/构建/单测/secret scan/pack check；Windows 安装 KeePassXC 后跑完整 broker 集成测试。
+
+本次发布还在真实浏览器 + 隔离 DSH web profile + 临时凭证库上验证了：解锁、凭据列表/TOTP、真实 DSH 审批卡（Esc 焦点作用域、拒绝、允许一次、锁定前一直允许复用与撤销）、状态刷新失败降级提示、页面隐藏暂停轮询与乱序审批响应丢弃。
 
 ## 已知限制
 

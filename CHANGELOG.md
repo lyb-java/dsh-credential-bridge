@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.1] — 2026-12-21
 
 ### Fixed
 
@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Half responses**: `BrokerClient.call`, the CLI HTTP client and broker-side outbound HTTP now handle `aborted`/`error`/`close` without waiting forever; the broker also aborts `/exec` children and `/http` requests when the caller disconnects.
 - **DSH contract**: `engines.dsh` is declared at the package top level (not under `dsh.engines`), and all six `cred_*` tools accept `exec.signal`, forward it through `BrokerClient.call`/`status`, and return a cancelled result when aborted. A cancelled request also aborts broker-side `/exec` children and `/http` requests and withdraws its pending DSH approval (desktop `tk` dialog children are killed too) instead of leaving the card live until timeout.
 - **UI**: the approval card only reacts to Escape while focus is inside the card; Approvals tab polling is sequence-guarded, non-overlapping, stops while hidden and refreshes immediately on return; the page header shows a global degraded banner and never a stale green state when status refresh fails.
+- **UI accessibility**: the unlock forms now include a hidden username field and `autocomplete="current-password"`, so Chromium no longer logs its password-form accessibility warning.
 - **Packaging gates**: `pack-check` now requires every packed path to match an explicit allow-list (in addition to forbidden-name rules), covering `src/leak.kdb`, `src/id_rsa`, `src/config.json`, `.kdbx-wal`, `.keyx`, etc.; secret-scan and the release tar grep learned the same sensitive names, and `.gitignore` ignores SSH key file names.
-- **Tests**: added `tests/broker-unit.test.mjs` (18 pure broker tests that run without KeePassXC, including config/SSH parsing, authority epochs, approval cancellation, lock/key-file-switch cancellation, sshLoad post-lock guard, process-tree timeout, curl value-option parsing, pack gate) and `tests/tool-contract.test.mjs`; `test:broker` and both CI jobs run them. BrokerClient/CLI truncated-response and AbortSignal regressions live in `tests/runtime.test.mjs` (host job), so the broker-only CI job stays independent of host plugin packages. `tests/config-schema.test.mjs` asserts the top-level `engines.dsh` contract.
+- **Tests**: added `tests/broker-unit.test.mjs` (18 pure broker tests that run without KeePassXC, including config/SSH parsing, authority epochs, approval cancellation, lock/key-file-switch cancellation, sshLoad post-lock guard, process-tree timeout, curl value-option parsing, pack gate) and `tests/tool-contract.test.mjs`; `test:broker` and both CI jobs run them. BrokerClient/CLI truncated-response and AbortSignal regressions live in `tests/runtime.test.mjs` (host job), so the broker-only CI job stays independent of host plugin packages. `tests/config-schema.test.mjs` asserts the top-level `engines.dsh` contract. Real-browser regression against an isolated DSH web profile covers unlock, credentials/TOTP, the approval card (Escape focus scope, deny/allow once/until-lock/grant reuse/revoke), the degraded-status banner, hidden polling pause and out-of-order polling responses.
 - **Docs**: corrected threat-model statements (logical vs physical clearing, epoch-bound authority instead of an "authority lock", no grant TTL, Escape scope, CLI unlock vs AI tools), README DSH upper bound, environment fallback notes and migration limitation when an old package directory was already deleted. `CHANGELOG` 0.4.0 no longer both claims and denies deprecated Config fields.
 
 ## [0.4.0] — 2026-12-19

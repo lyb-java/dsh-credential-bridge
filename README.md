@@ -10,7 +10,7 @@ A native DSH plugin plus a **bundled Node/TypeScript broker**. The broker unlock
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.4.0` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.4.0 is the architecture upgrade: the Python broker was rewritten as a TypeScript/Node engine shipped with the plugin; config moved to the per-user state directory with one-time migration of the legacy `broker/config.json`; the UI no longer shows script/Python paths; and Overview now edits the vault file path. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.4.1` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.4.1 is the security and UI-stability follow-up to the 0.4.0 architecture upgrade (TypeScript/Node broker, per-user config with one-time migration, vault-path editing in Overview). Earlier history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -70,7 +70,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 ### Install from a release (recommended, no build)
 
 1. Open **Plugins → Add plugin** in DeepSeek Harness.
-2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.0/dsh-credential-bridge-0.4.0.tgz` (or use a local checkout for development).
+2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.4.1/dsh-credential-bridge-0.4.1.tgz` (or use a local checkout for development).
 3. Enable **Credential bridge** (`dsh-credential-bridge`).
 4. Open **Credential bridge** in the sidebar. On first run the plugin creates `%LOCALAPPDATA%/kp-broker/config.json`; a legacy `<package>/broker/config.json` is copied there once during migration.
 5. If the vault path is not set, use **Overview → Vault file → Change path**, enter the absolute `.kdbx` path and save. This works even while the broker is offline. Set an absolute `keepassxc_cli` in `config.json` if it is not on `PATH`.
@@ -123,7 +123,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart on|off|status   # optional Windows login shortcut
 ```
 
-Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. A pre-0.4 install's leftover `kp.py` copy still works as a compatibility client over the same HTTP API, but the 0.4.0 package no longer contains it and new installs need no Python.
+Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. A pre-0.4 install's leftover `kp.py` copy still works as a compatibility client over the same HTTP API, but 0.4.x packages no longer contain it and new installs need no Python.
 
 ### Install the plugin from this checkout
 
@@ -188,6 +188,8 @@ pnpm test               # everything (Windows integration auto-skips on Linux)
 `tests/broker-unit.test.mjs` holds pure tests that need no KeePassXC or installed host packages (config defaults and `keepassxc_cli` resolution, SSH option parsing, policy/approval generations, lock cancellation of in-flight work, config reload/rollback, request guard, pack gate) and runs on Linux CI too; `tests/runtime.test.mjs` covers host-side `BrokerClient`/CLI truncated-response handling and `AbortSignal`; `tests/tool-contract.test.mjs` verifies all six DSH tools forward `exec.signal`. `tests/broker.test.mjs` stays the Windows+KeePassXC integration suite.
 
 CI runs type/build/unit/secret-scan/pack-check on Ubuntu, and the full broker integration suite on Windows with KeePassXC installed.
+
+The release was also verified in a real browser against an isolated DSH web profile and a throwaway vault: unlock, credentials/TOTP, a real DSH approval card (Escape focus scope, deny, allow once, until-lock grant reuse and revoke), the degraded-status banner, hidden polling pause, and out-of-order approvals responses.
 
 ## Limitations
 

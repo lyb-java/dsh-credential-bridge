@@ -229,6 +229,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               void handleUnlock(false);
             }}
           >
+            <input type="text" name="username" autoComplete="username" value="KeePassXC" readOnly hidden tabIndex={-1} />
             <input
               className="kpb-input"
               type="password"
@@ -348,6 +349,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
                   void handleUnlock(true);
                 }}
               >
+                <input type="text" name="username" autoComplete="username" value="KeePassXC" readOnly hidden tabIndex={-1} />
                 <input
                   className="kpb-input"
                   type="password"
