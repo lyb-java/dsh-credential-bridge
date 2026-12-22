@@ -706,12 +706,14 @@ test("unit: a locked vault surfaces as 423 on exec/http, not a policy 403", asyn
 test("unit: POST /secret is authenticated, lock-aware, auditable and never logs the password", async () => {
   const state = path.join(tmp, "secret-release-state");
   const cfg = baseCfg({ database: path.join(tmp, "absent.kdbx") });
+  cfg.security.secret_release_entries = ["db/app"];
   const vault = makeVault(cfg);
   vault.secret = async (entry) => {
     if (entry !== "db/app") throw new Error("not found");
     return DEMO_PW;
   };
-  const b = new mod.Broker(cfg, vault, "secret-token", new mod.AuditLog(state), state);
+  const auditLog = new mod.AuditLog(state);
+  const b = new mod.Broker(cfg, vault, "secret-token", auditLog, state);
   const server = mod.createBrokerServer(b, () => {});
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
@@ -761,11 +763,35 @@ test("unit: POST /secret is authenticated, lock-aware, auditable and never logs 
     r = await post({ entry: "-bad" });
     assert.equal(r.status, 400);
 
+    // Per-entry allowlist: a non-listed entry is denied and never read.
+    r = await post({ entry: "db/other" });
+    assert.equal(r.status, 403, JSON.stringify(r.json));
+    assert.match(r.json.error, /secret_release_entries/);
+    assert.ok(!("password" in r.json));
+    const denyRaw = fs.readFileSync(path.join(state, "audit.log"), "utf8");
+    assert.match(denyRaw, /"error":"not-allowlisted"/);
+
+    // An empty / missing allowlist means "deny every entry".
+    cfg.security.secret_release_entries = [];
+    r = await post({ entry: "db/app" });
+    assert.equal(r.status, 403, JSON.stringify(r.json));
+    assert.ok(!("password" in r.json));
+    cfg.security.secret_release_entries = ["db/app"];
+
     b.cfg.security.allow_secret_release = false;
     r = await post({ entry: "db/app" });
     assert.equal(r.status, 403, JSON.stringify(r.json));
     assert.match(r.json.error, /禁用/);
     b.cfg.security.allow_secret_release = true;
+
+    // Audit write failure must fail closed: no password is returned.
+    const realAppend = auditLog.append;
+    auditLog.append = () => false;
+    r = await post({ entry: "db/app" });
+    assert.equal(r.status, 500, JSON.stringify(r.json));
+    assert.match(r.json.error, /拒绝释放密码|审计/);
+    assert.ok(!JSON.stringify(r.json).includes(DEMO_PW));
+    auditLog.append = realAppend;
 
     vault.lock();
     r = await post({ entry: "db/app" });

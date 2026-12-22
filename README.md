@@ -10,7 +10,7 @@ A native DSH plugin plus a **bundled Node/TypeScript broker**. The broker unlock
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.5.0` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.5.0 adds the optional trusted-local `POST /secret` password reference for jdbc-mcp-guard; the six model tools still never return passwords. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.6.0` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.6.0 hardens the trusted-local `POST /secret` password release: explicit per-entry allowlist, fail-closed audit, and clearer disabled/denied errors. The six model tools still never return passwords. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -58,7 +58,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 
 ### Password references for trusted local tools (jdbc-mcp-guard)
 
-`jdbc-mcp-guard` connection files may set `passwordRef` (an entry name or object) so the database password stays in the credential-bridge `.kdbx` and never appears in the connection JSON. JMG fetches it over the internal `POST /secret` endpoint, which requires **loopback + the state-directory bearer token + an unlocked vault**. It is not a `cred_*` tool, slash command or `kp` CLI subcommand and never appears in the model's tool list. Every release is audited as `action: "secret-release"` (entry/consumer/connection/host/result, **no password**). Set `security.allow_secret_release: false` to disable it. This endpoint does not replace database-account permissions or file access controls; see [THREAT_MODEL.md](THREAT_MODEL.md) for the same-user boundary.
+`jdbc-mcp-guard` connection files may set `passwordRef` (an entry name or object) so the database password stays in the credential-bridge `.kdbx` and never appears in the connection JSON. JMG fetches it over the internal `POST /secret` endpoint, which requires **loopback + the state-directory bearer token + an unlocked vault + the exact entry explicitly listed in `security.secret_release_entries`**. The allowlist default is `[]` (deny every entry), so enabling the integration is a deliberate per-entry opt-in: add only the database entry names/paths that JMG may read. It is not a `cred_*` tool, slash command or `kp` CLI subcommand and never appears in the model's tool list. Every release is audited as `action: "secret-release"` (entry/consumer/connection/host/result, **no password**); if that audit record cannot be written, the password is **not** released (fail-closed). Set `security.allow_secret_release: false` to disable the endpoint entirely. This endpoint does not replace database-account permissions or file access controls; see [THREAT_MODEL.md](THREAT_MODEL.md) for the same-user boundary.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 ### Install from a release (recommended, no build)
 
 1. Open **Plugins → Add plugin** in DeepSeek Harness.
-2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.5.0/dsh-credential-bridge-0.5.0.tgz` (or use a local checkout for development).
+2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.6.0/dsh-credential-bridge-0.6.0.tgz` (or use a local checkout for development).
 3. Enable **Credential bridge** (`dsh-credential-bridge`).
 4. Open **Credential bridge** in the sidebar. On first run the plugin creates `%LOCALAPPDATA%/kp-broker/config.json`; a legacy `<package>/broker/config.json` is copied there once during migration.
 5. If the vault path is not set, use **Overview → Vault file → Change path**, enter the absolute `.kdbx` path and save. This works even while the broker is offline. Set an absolute `keepassxc_cli` in `config.json` if it is not on `PATH`.
@@ -151,7 +151,7 @@ Every call requires `Authorization: Bearer <token>` from the state directory; re
 | GET | `/totp?entry=` | Current TOTP code and seconds remaining (audited). |
 | POST | `/http` | Auth none/bearer/basic; header/body placeholders; host policy; response redaction; same-host redirects only. |
 | POST | `/exec` | Allowlisted command + `{secret}` or stdin; `argv[0]` is a command key; strict destination parsing + fail-closed policy; redacted stdout/stderr. |
-| POST | `/secret` | Release one entry's password to a trusted local consumer (e.g. jdbc-mcp-guard); loopback + bearer + unlocked only; audited as `secret-release` without the password; not a DSH tool/CLI verb; disable with `security.allow_secret_release: false`. |
+| POST | `/secret` | Release one entry's password to a trusted local consumer (e.g. jdbc-mcp-guard); loopback + bearer + unlocked + entry listed in `security.secret_release_entries` only; fail-closed on audit write failure; audited as `secret-release` without the password; not a DSH tool/CLI verb; disable with `security.allow_secret_release: false`. |
 | POST | `/unlock`, `/lock`, `/forget` | Vault lock state and DPAPI remembered copy. |
 | POST | `/database` | Change the vault path (human panel only): validates, backs up and atomically writes config, locks immediately, clears grants and the DPAPI binding, rebuilds the Vault. The host can persist offline. |
 | GET | `/policy` | Live policy/security snapshot plus until-lock grants. |
@@ -169,7 +169,7 @@ Every call requires `Authorization: Bearer <token>` from the state directory; re
 ## Configuration fields
 
 - `exec`: command allowlist, extra denied flags/substrings, timeout. Missing deny lists inherit the template (`-v`, `--trace`, `--libcurl`, `-K`, `-E`, `ProxyCommand`, ...). Config-independent minimum denials: curl `-K/--config`, proxy/redirect/target-rewrite/SOCKS/unix-socket options (short-option scanning stops at the first value-taking option, so an attached value like `-dK` is not a false positive); ssh `-J/-F/-D/-L/-R` are hard-denied, `-o` only allows a small safe allow-list (`PKCS11Provider`, `SecurityKeyProvider`, `ProxyCommand/ProxyJump/LocalCommand/HostName/...Forward` and every other unknown keyword fail closed), with `-B/-b/-W/-o/-p/-s` parsed against the exact OpenSSH option table so bind addresses or option values can never be mistaken for the destination; `argv[0]` paths are rejected; mysql/psql/sqlcmd default hosts, DSN hosts and config-redirect options are checked too.
-- `security`: `idle_lock_minutes` (default 30; 0=off), `auto_unlock`, `require_hello` (optional Windows Hello), `lock_on_lock_screen`, `lock_on_resume`, failed-unlock threshold and lockout seconds, and `allow_secret_release` (default `true`; set `false` to disable the trusted-local-tool `/secret` password release).
+- `security`: `idle_lock_minutes` (default 30; 0=off), `auto_unlock`, `require_hello` (optional Windows Hello), `lock_on_lock_screen`, `lock_on_resume`, failed-unlock threshold and lockout seconds, `allow_secret_release` (default `true`; set `false` to disable the trusted-local-tool `/secret` password release) and `secret_release_entries` (default `[]`; exact entry names/paths allowed to be released to `/secret`; empty means all denied).
 - `policy`: `host_enforcement` (`off`/`enforce`), `approve_unknown_hosts`, `approval_mode` (`dsh`/`tk`), `approval_timeout_sec` (5–600), `entry_hosts`, `default_allow_hosts`.
 - `http`: timeout and max response bytes.
 - `ssh`: `ssh-add`/`ssh` paths and agent lifetime.

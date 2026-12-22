@@ -88,7 +88,7 @@ export class AuditLog {
     }
   }
 
-  append(rec: Record<string, any>): void {
+  append(rec: Record<string, any>): boolean {
     const row: Record<string, any> = { ...rec };
     if (!row.ts) row.ts = localIsoOffset();
     if (!this.ready) this.init();
@@ -100,9 +100,11 @@ export class AuditLog {
       fs.appendFileSync(this.auditFile, JSON.stringify(row) + "\n", "utf8");
       this.seq = row.seq;
       this.hash = row.hash;
+      return true;
     } catch (e: any) {
       // Silent audit loss is unacceptable; shout on stderr.
       console.error(`[kp-broker] 审计日志写入失败: ${e?.message || e}`);
+      return false;
     }
   }
 }

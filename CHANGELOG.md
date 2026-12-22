@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-12-22
+
+### Changed
+
+- **`POST /secret` now requires an explicit per-entry allowlist.** New `security.secret_release_entries` (default `[]` = deny every entry) lists the exact vault entry names/paths whose passwords may be released to trusted local consumers. This is a deliberate breaking tightening of 0.5.0's global switch: operators must opt in only the database entries that `jdbc-mcp-guard` should read. Denials are audited as `secret-release` with `error: "not-allowlisted"`.
+- **Credential release fails closed on audit failure.** `AuditLog.append`/`Broker.audit` now report success; `/secret` returns HTTP 500 and no password when the success audit record cannot be written. Other endpoints keep their existing best-effort audit behavior.
+- **Threat model clarified**: `consumer`/`connection`/`host` are self-reported metadata, not authentication; the per-entry allowlist is the authorization boundary.
+- Regression coverage: existing `/secret` unit test now exercises allowlist allow/deny, empty-list denial, and audit-failure fail-closed (still no password in the audit log).
+
 ## [0.5.0] — 2026-12-21
 
 ### Added

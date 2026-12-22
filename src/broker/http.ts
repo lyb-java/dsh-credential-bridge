@@ -887,6 +887,21 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         send(res, 400, { error: "缺少或非法 entry" });
         return;
       }
+      // Per-entry opt-in: only entry names/paths explicitly listed by the
+      // human in config.json may have their password released. Anything else
+      // is denied even when the global switch is on (the default list is empty).
+      const allowRaw = b.cfg?.security?.secret_release_entries;
+      const allowList = Array.isArray(allowRaw)
+        ? allowRaw.filter((x: unknown): x is string => typeof x === "string").map((x: string) => x.trim()).filter(Boolean)
+        : [];
+      if (!allowList.includes(entry)) {
+        blockedAudit("not-allowlisted");
+        send(res, 403, {
+          error:
+            "该条目未允许释放密码：请把条目名/路径加入 config.json 的 security.secret_release_entries 白名单（默认空 = 全部拒绝）",
+        });
+        return;
+      }
       const vaultRef = b.vault;
       const epoch = vaultRef.epoch;
       try {
@@ -897,7 +912,13 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
           send(res, 423, { error: "凭证库已锁定" });
           return;
         }
-        b.audit({ action: "secret-release", entry, consumer, connection, host, ok: true });
+        // Credential release is fail-closed on audit: if the success record
+        // cannot be written, do not hand the password back at all.
+        const audited = b.audit({ action: "secret-release", entry, consumer, connection, host, ok: true });
+        if (audited === false) {
+          send(res, 500, { error: "审计日志写入失败，已拒绝释放密码（fail-closed）" });
+          return;
+        }
         res.setHeader("Cache-Control", "no-store");
         send(res, 200, { ok: true, entry, password: secret });
       } catch (e) {

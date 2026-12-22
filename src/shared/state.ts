@@ -107,8 +107,11 @@ export function defaultBrokerConfig(): Record<string, any> {
       // Internal integration endpoint POST /secret (loopback + bearer token +
       // unlocked vault). Set false to disable password release to trusted
       // local consumers such as jdbc-mcp-guard; the six model tools never
-      // return passwords either way.
+      // return passwords either way. Release is additionally limited to the
+      // exact entry names/paths listed in secret_release_entries (empty list
+      // = deny every entry: explicit per-entry opt-in).
       allow_secret_release: true,
+      secret_release_entries: [] as string[],
     },
     policy: {
       host_enforcement: "enforce",

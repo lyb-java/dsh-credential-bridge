@@ -38,7 +38,7 @@ DSH Web 路由经 `connection.admit` 鉴权，并强制同源 POST；缺鉴权�
 - **审计哈希链。** 每条记录有 `seq / prev / hash`（覆盖记录体）；`audit verify` 重算并给出 `first_bad`。**尾部截断不会被发现**（链无外部锚点）；能重写整文件的人也能重算整条链。它是防篡改可检测，不是防篡改不可改。
 - **可选的自动锁。** 空闲锁按 broker 活动计（health/approvals/policy 轮询不续期）；锁屏锁探测 Windows 输入桌面；唤醒锁比较 wall clock 与 monotonic 差值。都是尽力而为，请在目标机器实测。
 
-- **受控的本地密码释放（jdbc-mcp-guard 联动，0.5.0）。** `POST /secret` 只在回环连接、bearer token 正确且凭证库已解锁时返回单个条目的密码；它不是模型工具、斜杠命令或 `kp` 子命令。审计以 `action:"secret-release"` 记录条目、消费者、连接名、主机与结果，不记录密码。`security.allow_secret_release:false` 可关闭。该能力面向人类配置的本机可信工具（如 JMG 连接配置），不改变“六个模型工具不返回密码”的承诺；能读 token 的同用户进程本来就在同一信任边界内。
+- **受控的本地密码释放（jdbc-mcp-guard 联动，0.5.0；0.6.0 加固）。** `POST /secret` 只在回环连接、bearer token 正确、凭证库已解锁，且该条目在 `security.secret_release_entries` 白名单中（默认 `[]` = 全部拒绝）时返回单个条目的密码；它不是模型工具、斜杠命令或 `kp` 子命令。审计以 `action:"secret-release"` 记录条目、消费者、连接名、主机与结果，不记录密码；审计写入失败时 fail-closed（不返回密码）。`security.allow_secret_release:false` 可完全关闭。`consumer`/`connection`/`host` 是自报元数据而非身份认证：同用户进程只要持有状态 token 就能冒充，真正的权限边界是条目白名单。该能力面向人类配置的本机可信工具（如 JMG 连接配置），不改变“六个模型工具不返回密码”的承诺；能读 token 的同用户进程本来就在同一信任边界内。
 
 ## 非目标 / 不防
 

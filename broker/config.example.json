@@ -57,7 +57,8 @@
     "lock_on_resume": true,
     "unlock_max_attempts": 5,
     "unlock_lockout_sec": 60,
-    "allow_secret_release": true
+    "allow_secret_release": true,
+    "secret_release_entries": []
   },
   "policy": {
     "host_enforcement": "enforce",

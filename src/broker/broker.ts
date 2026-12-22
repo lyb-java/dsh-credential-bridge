@@ -77,8 +77,9 @@ export class Broker {
     this.approver = approver;
   }
 
-  audit(rec: Record<string, any>): void {
-    this.auditLog.append(rec);
+  /** Append one audit record; returns false when the write failed. */
+  audit(rec: Record<string, any>): boolean {
+    return this.auditLog.append(rec);
   }
 
   touch(): void {
