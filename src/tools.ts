@@ -52,11 +52,16 @@ export function registerTools(ctx: any, client: BrokerClient): void {
         return `凭证桥未运行或不可达：${st.error || "未知原因"}\n用户可在 DSH 侧栏「凭证桥」面板点「启动 broker」。`;
       }
       const h = st.health || {};
+      const sessionMode = h.lock_mode === "dsh_session" || st.policy?.lockMode === "dsh_session";
       return [
         `凭证桥 kp-broker v${h.version || "?"}`,
         h.locked ? "状态：已锁定（AI 的凭证请求会返回 423，需要用户解锁）" : `状态：运行中，已解锁（${h.entries ?? "?"} 个条目）`,
-        `主密码：${h.remembered ? "已用 DPAPI 记住" : "未记住（重启后需解锁一次）"}`,
-        `空闲自动锁定：${Number(h.idle_lock_minutes) > 0 ? `${h.idle_lock_minutes} 分钟` : "关闭"}`,
+        sessionMode
+          ? "主密码：会话保持模式不保存（DSH 重启后需重新解锁）"
+          : `主密码：${h.remembered ? "已用 DPAPI 记住" : "未记住（重启后需解锁一次）"}`,
+        sessionMode
+          ? "自动锁定：会话保持（空闲/锁屏/睡眠不锁，直到手动锁定、切换凭证库或 DSH 退出/重启）"
+          : `空闲自动锁定：${Number(h.idle_lock_minutes) > 0 ? `${h.idle_lock_minutes} 分钟` : "关闭"}`,
         `策略：主机白名单=${st.policy?.hostEnforcement === "enforce" ? "enforce" : "off"}；未知主机审批=${st.policy?.approveUnknownHosts ? `开（${st.policy?.approvalMode === "dsh" ? "DSH 内审批卡" : "桌面弹窗"}）` : "关"}`,
       ].join("\n");
     },

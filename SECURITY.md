@@ -44,7 +44,8 @@ The detailed model is in [THREAT_MODEL.md](THREAT_MODEL.md) (Chinese: [THREAT_MO
 - Audit records are hash-chained and `audit verify` reports `first_bad`; the chain is tamper-evident, not externally anchored. Same-user processes are inside the trust boundary (see threat model).
 - The HTTP metadata API never exposes entry notes (the legacy `?notes=1` query is ignored), passwords, private keys or TOTP seeds.
 - A launch-time `--database` runtime override is preserved across policy saves/hot reloads (does not silently lock or switch vaults). The deprecated pre-0.4 plugin `Config.database` override is migrated once into broker config and then ignored; the panel vault-path editor is authoritative afterwards.
-- DPAPI and the Windows lock-screen/resume watchers are optional, Windows-only conveniences; DPAPI binds to the current Windows user plus the normalized vault path. Same-user processes and administrators can still access memory/DPAPI; use a separate account or VM for hard isolation.
+- DPAPI and the Windows lock-screen/resume watchers are optional, Windows-only conveniences; DPAPI binds to the current Windows user plus the normalized vault path. Same-user processes and administrators can still access memory/DPAPI; use a separate account or VM for hard isolation. `security.lock_mode: "dsh_session"` disables all automatic locks for the DSH run and never stores/uses a DPAPI master password; it trades availability for lower lock friction while DSH is open.
+- Since 0.7.0 the broker is a child process of the DSH host with an IPC lifetime pipe (exits with DSH, including abrupt host death) and the legacy Windows login-autostart shortcut is removed on first load. There is no standalone broker after DSH closes; external CLI/JMG calls made outside a DSH session will be refused.
 - The broker, CLI and Windows helpers are native TypeScript/Node bundled into `lib/broker.js` / `lib/kp.js`; there is no Python broker or Python dependency. Legacy hash chains are verified with original numeric lexemes so older logs remain verifiable.
 
 ## Hardening checklist for users
@@ -53,6 +54,6 @@ The detailed model is in [THREAT_MODEL.md](THREAT_MODEL.md) (Chinese: [THREAT_MO
 - Keep `%LOCALAPPDATA%\kp-broker\config.json` (or the overridden state-dir config), the vault, `token`, `master.dpapi`, `audit.log` and `broker.log` out of backups/shares where only the vault should be protected; remember the token file grants broker API access to anyone who can read it as your user.
 - Use a dedicated KeePassXC database with only the entries needed by DSH if you want tighter scoping.
 - Prefer `cred_http` over `cred_exec`; never add shells/interpreters or verbose/debug flags to `exec.allowed_commands`.
-- Lock and review the audit chain after sensitive tasks; revoke `until_lock` grants when done.
+- Lock and review the audit chain after sensitive tasks; revoke `until_lock` grants when done. If you enable session-keep mode, lock manually before leaving the computer, since screen lock/sleep/idle will not lock it during the DSH run.
 - Run `pnpm secret-scan` before any push and verify `git status --short` / `git diff --cached --stat`.
 - Upgrade DSH, Node, KeePassXC and dependencies promptly; review lockfile and CI results for this repo.

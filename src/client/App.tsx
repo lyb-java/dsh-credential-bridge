@@ -63,6 +63,7 @@ export function BridgePage() {
           ? t.locked
           : t.running;
   const pending = Number(status?.pendingApprovals) || 0;
+  const sessionKeep = online && !locked && (status?.policy?.lockMode === "dsh_session" || status?.health?.lock_mode === "dsh_session");
 
   const labels: Record<TabId, string> = {
     overview: t.tabOverview,
@@ -111,6 +112,11 @@ export function BridgePage() {
             <span className={`kpb-dot ${stateDot}`} />
             {stateText}
           </span>
+          {sessionKeep ? (
+            <span className="kpb-badge" style={{ color: "var(--dsw-alias-state-warn-primary)" }}>
+              {t.headerSessionKeep}
+            </span>
+          ) : null}
           {online && status?.health?.version ? <span className="kpb-badge quiet">broker v{status.health.version}</span> : null}
           <button
             className="kpb-btn icon"

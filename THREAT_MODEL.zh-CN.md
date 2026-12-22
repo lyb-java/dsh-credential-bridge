@@ -6,7 +6,7 @@
 
 ## 资产
 
-1. **主密码**：解锁 KeePassXC `.kdbx`。解锁期间只存在 broker 内存（JavaScript 字符串/缓冲区只能做逻辑清除，不能保证物理擦除）；用户显式勾选「记住主密码」时，`%LOCALAPPDATA%/kp-broker/master.dpapi` 另有一份 DPAPI 加密副本。
+1. **主密码**：解锁 KeePassXC `.kdbx`。解锁期间只存在 broker 内存（JavaScript 字符串/缓冲区只能做逻辑清除，不能保证物理擦除）；只有标准模式下用户显式勾选「记住主密码」时，`%LOCALAPPDATA%/kp-broker/master.dpapi` 才另有一份 DPAPI 加密副本；「本次 DSH 会话保持解锁」模式不读取也不写入该副本。
 2. **条目秘密**：kdbx 中的密码、TOTP 种子、SSH 私钥，以及由它们派生的 API token / 会话秘密。
 3. **broker 权限**：bearer token 文件（`token`）、已解锁的 broker 进程、内存里累积的 `until_lock` 主机授权。
 4. **完整性证据**：审计日志的哈希链与校验结果。
@@ -17,8 +17,8 @@
 |---|---|---|
 | AI 模型 / 工具调用方 | 发 `cred_*` 工具调用并读结果 | **在披露上不可信**：可在策略内*使用*凭证，但不能拿到明文。 |
 | 人类用户 | 在 DSH 面板输入主密码、审批未知主机、改策略；也可在本机终端人工运行 `kp unlock/remember` 等 CLI | 可信。主密码不接受 CLI 参数；这些能力是人工入口，不是 AI 工具，也不是斜杠命令参数。 |
-| DSH Host（Node） | 面板路由与工具调用的本地中介，走回环到 broker | 可信本地组件；只接受已鉴权、同源 POST，不返回密码，不记录请求体。 |
-| broker 进程（Node） | 解锁期间持有主密码；调 `keepassxc-cli`、执行白名单程序/HTTP | 可信代码；进程内存在信任边界内。 |
+| DSH Host（Node） | 面板路由与工具调用的本地中介，并作为 broker 的父进程持有其 IPC 生命周期 | 可信本地组件；只接受已鉴权、同源 POST，不返回密码，不记录请求体。 |
+| broker 进程（Node） | DSH 宿主进程的子进程；解锁期间持有主密码；调 `keepassxc-cli`、执行白名单程序/HTTP | 可信代码；随 DSH 进程退出，进程内存在信任边界内。 |
 | **同一 Windows 用户**的其他本地进程 | 可读 `%LOCALAPPDATA%\kp-broker\token`、`config.json`，可附加/调试 broker | **在用户安全边界内**，DPAPI/token 不防它；见“非目标”。 |
 | 其他 Windows 用户 / 离线拷盘者 / 远端网络攻击者 | 无 DPAPI 作用域、无 token 文件、无回环路径 | 边界外；DPAPI、回环绑定、bearer 鉴权生效。 |
 
@@ -34,9 +34,10 @@ DSH Web 路由经 `connection.admit` 鉴权，并强制同源 POST；缺鉴权�
 - **重定向不离开已批准主机。** `cred_http` 默认不跟随重定向；显式请求时只允许同主机、非降级（禁止 HTTPS→HTTP）重定向。跨主机重定向拒绝并审计。元数据 API 永不返回条目备注（旧 `?notes=1` 参数被忽略）。
 - **授权绑定解锁代次。** 每次锁定递增 Vault epoch；审批/主机查询开始时记录 epoch，返回时若已锁定、换库或重新解锁，则本次请求拒绝且不写入 `until_lock`。锁定会清空授权、拒绝待审批并中止在途 `keepassxc-cli`/白名单命令/HTTP（取消在途请求；JS 进程无法保证 GC 立即回收旧字符串）。
 - **审批只能人做且 fail-closed。** 审批卡/面板调 `/approvals/decide`；AI 没有审批工具。焦点在卡片内时 Esc=拒绝（卡片外不劫持 Esc），初始焦点落在卡片而非允许按钮；超时、锁定、换库或无页面都自动拒绝。若审批开启但 `approval_mode` 不是 `dsh`，会走内置的桌面 PowerShell WinForms 对话框（不支持时默认拒绝），面板会警告不一致。
-- **解锁是显式的，清除是逻辑的。** 用户锁定或空闲锁触发后，broker 置空主密码引用、清缓存并中止在途操作，使用端点返回 HTTP 423，直到用户解锁（或重启时使用之前显式选择记住的 DPAPI 副本）。JavaScript 运行时不能保证内存物理擦除（取决于 GC、换页与运行时），因此这里只声明逻辑清除；错误主密码按配置次数锁定。
+- **解锁是显式的，清除是逻辑的。** 用户锁定或自动锁触发后，broker 置空主密码引用、清缓存并中止在途操作，使用端点返回 HTTP 423，直到用户解锁（标准模式重启时可使用之前显式选择记住的 DPAPI 副本；会话保持模式从不自动解锁）。JavaScript 运行时不能保证内存物理擦除（取决于 GC、换页与运行时），因此这里只声明逻辑清除；错误主密码按配置次数锁定。
 - **审计哈希链。** 每条记录有 `seq / prev / hash`（覆盖记录体）；`audit verify` 重算并给出 `first_bad`。**尾部截断不会被发现**（链无外部锚点）；能重写整文件的人也能重算整条链。它是防篡改可检测，不是防篡改不可改。
-- **可选的自动锁。** 空闲锁按 broker 活动计（health/approvals/policy 轮询不续期）；锁屏锁探测 Windows 输入桌面；唤醒锁比较 wall clock 与 monotonic 差值。都是尽力而为，请在目标机器实测。
+- **可选的自动锁。** 标准模式下空闲锁按 broker 活动计（health/approvals/policy 轮询不续期）；锁屏锁探测 Windows 输入桌面；唤醒锁比较 wall clock 与 monotonic 差值。都是尽力而为，请在目标机器实测。`security.lock_mode:"dsh_session"` 时不触发这三类自动锁。
+- **生命周期与解锁会话（0.7.0）。** 插件加载时由 DSH 宿主进程以子进程方式拉起 broker 并持有 IPC 管道；DSH 正常退出或崩溃时管道断开、broker 随之退出（Windows 下宿主进程终止也会结束子进程）。面板「启动 broker」和插件热重载只接管由当前 DSH 进程托管的 broker；不会抢占或强杀另一个 DSH 进程托管的 broker，旧版/独立 broker 先尝试 `/shutdown` 再接管。`lock_mode:"dsh_session"` 下，一次人工解锁后空闲、锁屏、睡眠都不自动锁，只有手动锁定、切换凭证库，或 DSH 退出/重启才锁定；该模式不保存、不读取 `master.dpapi`，每次 DSH 启动都是锁定态，必须重新人工解锁。**代价**：DSH 运行期间（包括锁屏或睡眠）任何能操作这台电脑上 DSH 会话的人，都能在既有主机白名单/审批策略内使用凭证；离开前应手动锁定。该模式不改变同用户进程信任边界。
 
 - **受控的本地密码释放（jdbc-mcp-guard 联动，0.5.0；0.6.0 加固）。** `POST /secret` 只在回环连接、bearer token 正确、凭证库已解锁，且该条目在 `security.secret_release_entries` 白名单中（默认 `[]` = 全部拒绝）时返回单个条目的密码；它不是模型工具、斜杠命令或 `kp` 子命令。审计以 `action:"secret-release"` 记录条目、消费者、连接名、主机与结果，不记录密码；审计写入失败时 fail-closed（不返回密码）。`security.allow_secret_release:false` 可完全关闭。`consumer`/`connection`/`host` 是自报元数据而非身份认证：同用户进程只要持有状态 token 就能冒充，真正的权限边界是条目白名单。该能力面向人类配置的本机可信工具（如 JMG 连接配置），不改变“六个模型工具不返回密码”的承诺；能读 token 的同用户进程本来就在同一信任边界内。
 

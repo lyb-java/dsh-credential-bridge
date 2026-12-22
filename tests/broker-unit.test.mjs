@@ -803,6 +803,159 @@ test("unit: POST /secret is authenticated, lock-aware, auditable and never logs 
   }
 });
 
+test("unit: dsh_session lock mode suppresses auto-lock, auto-unlock and DPAPI remembering", async () => {
+  const altCfg = path.join(tmp, "session-mode-config.json");
+  const data = baseCfg();
+  data.security.idle_lock_minutes = 30;
+  data.security.lock_on_lock_screen = true;
+  data.security.lock_on_resume = true;
+  fs.writeFileSync(altCfg, JSON.stringify(data));
+  const cfg2 = structuredClone(data);
+  cfg2._config_path = altCfg;
+  const unitState = path.join(tmp, "unit-state-session");
+  fs.mkdirSync(unitState, { recursive: true });
+  const masterFile = path.join(unitState, "master.dpapi");
+  fs.writeFileSync(masterFile, Buffer.from("stale-blob"));
+  const vault = makeVault(cfg2);
+  vault.doUnlock = async (master) => {
+    vault.pw = master;
+    vault.locked = false;
+    vault.unlockedAtSec = Date.now() / 1000;
+  };
+  const b = new mod.Broker(cfg2, vault, "tok", new mod.AuditLog(unitState), unitState);
+  b.desktopProbe = () => true;
+
+  // Standard mode: idle auto-lock still fires.
+  b.touch();
+  assert.equal(b.autoLockIfIdle(b.lastActivity + 1801), true);
+  assert.equal(vault.isLocked(), true);
+  await vault.doUnlock(MASTER);
+  assert.equal(vault.isLocked(), false);
+
+  // Switching to session-keep mode drops any stale DPAPI blob immediately.
+  const res = await b.updateSettings({ lock_mode: "dsh_session" }, mod.loadConfig);
+  assert.equal(res.security.lock_mode, "dsh_session");
+  assert.equal(fs.existsSync(masterFile), false);
+  assert.equal(vault.isLocked(), false);
+
+  // Idle, lock-screen and resume guards no longer lock while the process lives.
+  b.guardClock = [1000, 10];
+  assert.equal(b.autoLockIfIdle(b.lastActivity + 24 * 3600), false);
+  assert.equal(b.checkSessionGuards(1000, 10), false);
+  assert.equal(b.checkSessionGuards(2000, 500), false);
+  assert.equal(b.desktopProbe(), true);
+  assert.equal(b.checkSessionGuards(3000, 900), false);
+  assert.equal(vault.isLocked(), false);
+
+  // No DPAPI auto-unlock and no fresh remembered master in this mode.
+  const auto = await b.tryAutoUnlock(null);
+  assert.equal(auto.master, null);
+  assert.match(auto.note || "", /会话保持/);
+  await assert.rejects(() => b.rememberPassword("x"), /会话保持/);
+
+  // Manual lock still works and bumps to locked.
+  assert.equal(b.lockNow("manual"), true);
+  assert.equal(vault.isLocked(), true);
+
+  // Switching back to standard restores the configured idle lock and purges
+  // any leftover blob from the session-keep period.
+  fs.writeFileSync(masterFile, Buffer.from("leftover"));
+  const back = await b.updateSettings({ lock_mode: "standard" }, mod.loadConfig);
+  assert.equal(back.security.lock_mode, "standard");
+  assert.equal(fs.existsSync(masterFile), false);
+  await vault.doUnlock(MASTER);
+  b.touch();
+  assert.equal(b.autoLockIfIdle(b.lastActivity + 1801), true);
+  assert.equal(vault.isLocked(), true);
+});
+
+test("unit: session lock mode HTTP contract ignores remember and reports mode/owner fields", async () => {
+  const altCfg = path.join(tmp, "session-http-config.json");
+  const data = baseCfg();
+  data.security.lock_mode = "dsh_session";
+  data.security.idle_lock_minutes = 30;
+  data.security.lock_on_lock_screen = true;
+  data.security.lock_on_resume = true;
+  fs.writeFileSync(altCfg, JSON.stringify(data));
+  const cfg2 = structuredClone(data);
+  cfg2._config_path = altCfg;
+  const unitState = path.join(tmp, "unit-state-session-http");
+  fs.mkdirSync(unitState, { recursive: true });
+  const masterFile = path.join(unitState, "master.dpapi");
+  const vault = makeVault(cfg2);
+  vault.entryCount = () => 0;
+  vault.doUnlock = async (master) => {
+    vault.pw = master;
+    vault.locked = false;
+    vault.unlockedAtSec = Date.now() / 1000;
+  };
+  const auditLog = new mod.AuditLog(unitState);
+  const b = new mod.Broker(cfg2, vault, "secret-token", auditLog, unitState);
+  vault.entryCount = () => 0;
+  const server = mod.createBrokerServer(b, () => {});
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const req = (method, apiPath, payload) =>
+    new Promise((resolve) => {
+      const body = payload === undefined ? null : Buffer.from(JSON.stringify(payload));
+      const r = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: apiPath,
+          method,
+          headers: {
+            Authorization: "Bearer secret-token",
+            ...(body ? { "Content-Type": "application/json", "Content-Length": body.length } : {}),
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+        },
+      );
+      r.on("error", (e) => resolve({ status: 0, json: null, error: e }));
+      if (body) r.write(body);
+      r.end();
+    });
+  try {
+    // Even a stale on-disk blob is invisible in session mode.
+    fs.writeFileSync(masterFile, Buffer.from("stale-blob-not-counted"));
+    let r = await req("GET", "/health");
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.lock_mode, "dsh_session");
+    assert.equal(r.json.managed, false);
+    assert.equal(r.json.owner_pid, null);
+    assert.equal(r.json.remembered, false);
+    assert.equal(r.json.remembered_at, null);
+    r = await req("GET", "/policy");
+    assert.equal(r.json.security.lock_mode, "dsh_session");
+
+    fs.rmSync(masterFile, { force: true });
+    vault.lock();
+    assert.equal(vault.isLocked(), true);
+    r = await req("POST", "/unlock", { password: MASTER, remember: true });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.locked, false);
+    assert.equal(r.json.remembered, false, "session mode must not report a remembered master");
+    assert.equal(r.json.remember_ignored, true);
+    assert.equal(fs.existsSync(masterFile), false, "session mode must not write master.dpapi");
+
+    // Policy API switches the mode back and reports it in the snapshot.
+    r = await req("POST", "/policy", { lock_mode: "standard" });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.security.lock_mode, "standard");
+    r = await req("GET", "/health");
+    assert.equal(r.json.lock_mode, "standard");
+    r = await req("POST", "/policy", { lock_mode: "forever" });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /lock_mode/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("unit: pack gate rejects sensitive or unexpected files inside src/ and lib/", () => {
   const report = validatePackFiles([
     "src/broker/config.ts",

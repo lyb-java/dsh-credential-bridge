@@ -51,6 +51,7 @@
   },
   "security": {
     "idle_lock_minutes": 30,
+    "lock_mode": "standard",
     "auto_unlock": true,
     "require_hello": false,
     "lock_on_lock_screen": true,

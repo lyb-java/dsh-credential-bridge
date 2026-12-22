@@ -40,6 +40,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
   const unlocked = online && !locked;
   const h = status?.health;
   const policy = status?.policy;
+  const sessionMode = policy?.lockMode === "dsh_session" || h?.lock_mode === "dsh_session";
   const currentVaultPath = (online && typeof h?.database === "string" && h.database) || status?.service?.database || "—";
   const vaultExists = online ? h?.database_exists === true : status?.service?.databaseExists === true;
   const now = useNow(1000, unlocked);
@@ -81,7 +82,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
       return;
     }
     setBusy("unlock");
-    const r = await api("unlock", { password, remember: forceRemember || remember });
+    const r = await api("unlock", { password, remember: forceRemember || (!sessionMode && remember) });
     setPassword("");
     if (!r.ok) onToast("error", r.error || t.defaultErr);
     else {
@@ -183,7 +184,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
             <span className="kpb-dot bad" />
             {t.offlineTitle}
           </div>
-          <p className="kpb-text">{t.offlineHint}</p>
+          <p className="kpb-text">{sessionMode ? t.offlineHintSession : t.offlineHint}</p>
           <div className="kpb-actions">
             <button className="kpb-btn primary" type="button" disabled={busy === "start"} onClick={() => void handleStart()}>
               {busy === "start" ? <Spinner /> : null}
@@ -245,19 +246,21 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               {busy === "unlock" ? t.unlocking : t.unlock}
             </button>
           </form>
-          <label className="kpb-check">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            <span>
-              {t.remember}
-              <small>{t.rememberHint}</small>
-            </span>
-          </label>
-          {h?.remembered && h.remembered_at ? (
+          {!sessionMode && (
+            <label className="kpb-check">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              <span>
+                {t.remember}
+                <small>{t.rememberHint}</small>
+              </span>
+            </label>
+          )}
+          {!sessionMode && h?.remembered && h.remembered_at ? (
             <div className="kpb-hint" style={{ marginTop: 8 }}>
               {fmt(t.rememberSavedAt, { time: fmtDateTime(h.remembered_at) })}
             </div>
           ) : null}
-          <div className="kpb-hint" style={{ marginTop: 8 }}>{t.lockFootnote}</div>
+          <div className="kpb-hint" style={{ marginTop: 8 }}>{sessionMode ? t.sessionLockedHint : t.lockFootnote}</div>
         </div>
       )}
 
@@ -268,8 +271,13 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               <ShieldGlyph />
               {t.running}
             </h2>
-            <span className="kpb-tag">{h?.remembered ? t.tagRemembered : t.tagMemory}</span>
+            <span className="kpb-tag">{sessionMode ? t.tagSession : h?.remembered ? t.tagRemembered : t.tagMemory}</span>
           </div>
+          {sessionMode && (
+            <div className="kpb-notice warn" role="status" style={{ marginBottom: 12 }}>
+              {t.sessionActiveNotice}
+            </div>
+          )}
           <div className="kpb-stats">
             <div className="kpb-stat">
               <div className="k">{t.entries}</div>
@@ -286,7 +294,9 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
             <div className="kpb-stat">
               <div className="k">{t.idleLock}</div>
               <div className="v small">
-                {Number(policy?.idleLockMinutes ?? h?.idle_lock_minutes) > 0
+                {sessionMode
+                  ? t.sessionKeepShort
+                  : Number(policy?.idleLockMinutes ?? h?.idle_lock_minutes) > 0
                   ? `${policy?.idleLockMinutes ?? h?.idle_lock_minutes} ${t.idleLockMinutes}`
                   : t.idleLockOff}
               </div>
@@ -300,9 +310,11 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               </span>
             ) : null}
             <span>
-              {h?.remembered && h.remembered_at
+            {!sessionMode && h?.remembered && h.remembered_at
                 ? fmt(t.rememberSavedAt, { time: fmtRelative(h.remembered_at, lang, now) })
-                : t.rememberNotSaved}
+                : !sessionMode
+                  ? t.rememberNotSaved
+                  : null}
             </span>
           </div>
           <div className="kpb-actions">
@@ -310,12 +322,12 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               {busy === "lock" ? <Spinner /> : <LockGlyph />}
               {busy === "lock" ? t.locking : t.lock}
             </button>
-            {!h?.remembered && !armRemember && (
+            {!sessionMode && !h?.remembered && !armRemember && (
               <button className="kpb-btn" type="button" onClick={() => setArmRemember(true)}>
                 {t.unlockAndRemember}
               </button>
             )}
-            {h?.remembered && (
+            {!sessionMode && h?.remembered && (
               <button className="kpb-btn danger" type="button" disabled={busy === "forget"} onClick={() => setConfirmForget(true)}>
                 {busy === "forget" ? t.forgetting : t.forget}
               </button>
@@ -339,7 +351,7 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               </div>
             </div>
           )}
-          {armRemember && !locked && (
+          {!sessionMode && armRemember && !locked && (
             <div className="kpb-subpanel">
               <div className="kpb-hint" style={{ marginBottom: 8 }}>{t.unlockAndRememberHint}</div>
               <form
@@ -468,7 +480,11 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
             <div className="kpb-policy-item">
               <div className="k">{t.policyIdle}</div>
               <div className="v">
-                {Number(policy.idleLockMinutes) > 0 ? `${policy.idleLockMinutes} ${t.idleLockMinutes}` : t.idleLockOff}
+                {sessionMode
+                  ? t.sessionKeepShort
+                  : Number(policy.idleLockMinutes) > 0
+                    ? `${policy.idleLockMinutes} ${t.idleLockMinutes}`
+                    : t.idleLockOff}
               </div>
             </div>
           </div>

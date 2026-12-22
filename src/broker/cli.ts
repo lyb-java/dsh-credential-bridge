@@ -24,7 +24,7 @@ const HELP = `kp —— kp-broker 的命令行客户端（Node 原生）
          [--data D | --data-base64 B] [--follow] [--timeout N] [--json]
   kp totp <条目> [--json]                 取当前 TOTP 一次性码（不回种子）
   kp audit [tail [N]] | kp audit verify  看审计 / 校验哈希链
-  kp autostart on|off|status             登录自启快捷方式（启动文件夹，默认不启用）
+  kp autostart off|status               清理/查看旧版登录自启快捷方式（0.7.0 起 broker 随 DSH 启停，不再支持 on）
   kp ssh-load <条目> [--attachment 名字]   把该条目附件里的私钥载入 ssh-agent
   kp ssh-list / kp ssh-clear              列出 / 清空 ssh-agent
   kp ssh -- <ssh 参数...>                 直通 OpenSSH（能走 agent）
@@ -264,7 +264,7 @@ function autostart(rest: string[]): Promise<number> {
   );
   if (action === "status") {
     const ok = fs.existsSync(lnk);
-    out(ok ? "已启用登录自启：" + lnk : "未启用登录自启");
+    out(ok ? "检测到旧版登录自启快捷方式（升级后由插件自动移除）：" + lnk : "未启用登录自启（broker 随 DSH 启停）");
     return Promise.resolve(ok ? 0 : 1);
   }
   if (action === "off") {
@@ -282,47 +282,13 @@ function autostart(rest: string[]): Promise<number> {
     return Promise.resolve(0);
   }
   if (action !== "on") {
-    err("用法: kp autostart on|off|status");
+    err("用法: kp autostart off|status");
     return Promise.resolve(1);
   }
-  if (process.platform !== "win32") {
-    err("登录自启快捷方式仅 Windows 支持");
-    return Promise.resolve(1);
-  }
-  const brokerJs = path.join(ROOT, "lib", "broker.js");
-  if (!fs.existsSync(brokerJs)) {
-    err(`找不到内置 broker：${brokerJs}`);
-    return Promise.resolve(1);
-  }
-  const args = `"${brokerJs}"` + (process.env.KP_STATE_DIR ? ` --state-dir "${stateDir}"` : "");
-  let target = process.execPath;
-  let targetArgs = args;
-  if (process.versions.electron) {
-    target = process.env.ComSpec || "cmd.exe";
-    targetArgs = `/c "set ELECTRON_RUN_AS_NODE=1&& "${process.execPath}" ${args}"`;
-  }
-  const env = {
-    ...process.env,
-    KP_AUTOSTART_TARGET: target,
-    KP_AUTOSTART_ARGS: targetArgs,
-    KP_AUTOSTART_WD: path.dirname(brokerJs),
-    KP_AUTOSTART_LNK: lnk,
-  };
-  const ps =
-    "$ws = New-Object -ComObject WScript.Shell; " +
-    "$s = $ws.CreateShortcut($env:KP_AUTOSTART_LNK); " +
-    "$s.TargetPath = $env:KP_AUTOSTART_TARGET; " +
-    "$s.Arguments = $env:KP_AUTOSTART_ARGS; " +
-    "$s.WorkingDirectory = $env:KP_AUTOSTART_WD; " +
-    "$s.WindowStyle = 7; $s.Description = 'kp-broker credential bridge'; $s.Save()";
-  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { env, encoding: "utf8" });
-  if (r.status !== 0 || !fs.existsSync(lnk)) {
-    err((r.stdout || "") + (r.stderr || ""));
-    err("创建登录自启快捷方式失败");
-    return Promise.resolve(1);
-  }
-  out("已创建登录自启快捷方式：" + lnk + "\n（下次登录生效；broker 优先用已记住的 DPAPI 主密码自动解锁，否则保持锁定，需要 kp unlock）");
-  return Promise.resolve(0);
+  // 0.7.0: the broker is owned by the DSH host process. A standalone login
+  // autostart would outlive DSH and defeat the lifecycle contract.
+  err("0.7.0 起 broker 随 DSH 启动/退出，不再支持登录自启；请运行 kp autostart off 清理旧快捷方式。");
+  return Promise.resolve(1);
 }
 
 async function main(argv: string[]): Promise<number> {

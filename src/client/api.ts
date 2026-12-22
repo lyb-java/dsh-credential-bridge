@@ -41,6 +41,9 @@ export interface BridgeHealth {
   uptime_sec: number;
   port: number;
   idle_lock_minutes: number;
+  lock_mode?: "standard" | "dsh_session";
+  managed?: boolean;
+  owner_pid?: number | null;
   last_activity_sec?: number;
 }
 
@@ -56,6 +59,7 @@ export interface BridgePolicy {
   lockOnResume?: boolean;
   autoUnlock?: boolean;
   requireHello?: boolean;
+  lockMode?: "standard" | "dsh_session";
 }
 
 export interface BridgeGrant {

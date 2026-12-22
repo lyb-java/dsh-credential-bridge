@@ -10,6 +10,7 @@ interface DraftPolicy {
   approval_mode: "tk" | "dsh";
   approval_timeout_sec: number;
   idle_lock_minutes: number;
+  lock_mode: "standard" | "dsh_session";
   entry_hosts: Record<string, string[]>;
   default_allow_hosts: string[];
   lock_on_lock_screen: boolean;
@@ -34,6 +35,7 @@ function fromStatus(policy?: BridgePolicy): DraftPolicy {
     approval_mode: policy?.approvalMode === "dsh" ? "dsh" : "tk",
     approval_timeout_sec: Number(policy?.approvalTimeoutSec) || 45,
     idle_lock_minutes: Number(policy?.idleLockMinutes ?? 30) || 0,
+    lock_mode: policy?.lockMode === "dsh_session" ? "dsh_session" : "standard",
     entry_hosts: normalizeEntryHosts(policy?.entryHosts),
     default_allow_hosts: Array.isArray(policy?.defaultAllowHosts) ? policy!.defaultAllowHosts!.map(String) : [],
     lock_on_lock_screen: policy?.lockOnLockScreen === true,
@@ -50,6 +52,7 @@ function fromBrokerResponse(r: any): DraftPolicy {
     approval_mode: pol.approval_mode === "dsh" ? "dsh" : "tk",
     approval_timeout_sec: Number(pol.approval_timeout_sec) || 45,
     idle_lock_minutes: Number(sec.idle_lock_minutes) || 0,
+    lock_mode: sec.lock_mode === "dsh_session" ? "dsh_session" : "standard",
     entry_hosts: normalizeEntryHosts(pol.entry_hosts),
     default_allow_hosts: Array.isArray(pol.default_allow_hosts) ? pol.default_allow_hosts.map(String) : [],
     lock_on_lock_screen: sec.lock_on_lock_screen === true,
@@ -213,6 +216,7 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
       approval_mode: draft.approval_mode,
       approval_timeout_sec: draft.approval_timeout_sec,
       idle_lock_minutes: minutes,
+      lock_mode: draft.lock_mode,
       entry_hosts: draft.entry_hosts,
       default_allow_hosts: draft.default_allow_hosts,
       lock_on_lock_screen: draft.lock_on_lock_screen,
@@ -236,6 +240,8 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
   const idleOptions = Array.from(new Set([0, 15, 30, 60, 120, 240, 480, 1440].concat([Number(draft.idle_lock_minutes) || 0]))).sort(
     (a, b) => a - b,
   );
+  const sessionMode = draft.lock_mode === "dsh_session";
+  const enablingSession = sessionMode && base.lock_mode !== "dsh_session";
 
   return (
     <>
@@ -255,6 +261,28 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
         </div>
         {!online && (
           <div className="kpb-notice error" role="alert">{t.policyEntryHostsOffline}</div>
+        )}
+
+        <div className="kpb-field" style={{ marginTop: 14 }}>
+          <label className="kpb-label" htmlFor="kpb-lock-mode">{t.policyLockModeTitle}</label>
+          <select
+            id="kpb-lock-mode"
+            className="kpb-select"
+            value={draft.lock_mode}
+            onChange={(e) => edit({ lock_mode: e.target.value === "dsh_session" ? "dsh_session" : "standard" })}
+          >
+            <option value="standard">{t.policyLockModeStandard}</option>
+            <option value="dsh_session">{t.policyLockModeSession}</option>
+          </select>
+          <div className="kpb-hint">{sessionMode ? t.policyLockModeSessionHint : t.policyLockModeStandardHint}</div>
+        </div>
+        {sessionMode && (
+          <div className="kpb-notice warn" role="status" style={{ marginTop: 10 }}>
+            {t.policyLockModeWarning}
+          </div>
+        )}
+        {sessionMode && (
+          <div className="kpb-hint" style={{ marginTop: 8 }}>{t.policyLockModeInactiveHint}</div>
         )}
 
         <div className="kpb-form-grid">
@@ -302,6 +330,7 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
             <select
               id="kpb-idle-lock"
               className="kpb-select"
+              disabled={sessionMode}
               value={Number(draft.idle_lock_minutes) || 0}
               onChange={(e) => edit({ idle_lock_minutes: Number(e.target.value) || 0 })}
             >
@@ -321,6 +350,7 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
             </div>
             <Toggle
               checked={draft.lock_on_lock_screen}
+              disabled={sessionMode}
               onChange={(v) => edit({ lock_on_lock_screen: v })}
               label={t.policyLockScreen}
             />
@@ -333,6 +363,7 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
             </div>
             <Toggle
               checked={draft.lock_on_resume}
+              disabled={sessionMode}
               onChange={(v) => edit({ lock_on_resume: v })}
               label={t.policyLockResume}
             />
@@ -442,8 +473,10 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
       <div className="kpb-card kpb-savebar">
         {confirming && (
           <div className="kpb-notice kpb-confirm" role="alert" style={{ marginBottom: 12 }}>
-            <div className="kpb-alert-title" style={{ fontSize: 13 }}>{t.policyConfirmTitle}</div>
-            <div className="kpb-hint">{t.policyConfirmHint}</div>
+            <div className="kpb-alert-title" style={{ fontSize: 13 }}>
+              {enablingSession ? t.policyLockModeConfirmTitle : t.policyConfirmTitle}
+            </div>
+            <div className="kpb-hint">{enablingSession ? t.policyLockModeConfirmHint : t.policyConfirmHint}</div>
             <div className="kpb-actions" style={{ marginTop: 10 }}>
               <button className="kpb-btn primary" type="button" disabled={saving} onClick={() => void doSave()}>
                 {saving ? <Spinner /> : null}

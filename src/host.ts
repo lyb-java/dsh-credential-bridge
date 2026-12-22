@@ -1,9 +1,9 @@
 import Schema from "@deepseek-ai/schemastery";
-import { BrokerClient, type BridgePluginConfig } from "./broker-client";
+import { BrokerClient, retireLegacyAutostart, type BridgePluginConfig } from "./broker-client";
 import { makeRoutes, bridgeAuthRejection, sameOriginRequest } from "./routes";
 import { registerTools } from "./tools";
 
-export { BrokerClient, resolvePaths } from "./broker-client";
+export { BrokerClient, resolvePaths, retireLegacyAutostart } from "./broker-client";
 export { resolveConfig } from "./shared/state";
 
 /** Required services for the capabilities this plugin always provides. */
@@ -68,7 +68,9 @@ function livePluginConfig(config: unknown): BridgePluginConfig {
  *   admitted by DSH's own connection service and must be same-origin POSTs.
  */
 export function apply(ctx: any, config: any = {}): void {
-  const client = new BrokerClient(livePluginConfig(config));
+  // The DSH host owns the broker lifetime: it starts the bundled broker with
+  // this client and the broker exits when this process (or its IPC pipe) dies.
+  const client = new BrokerClient(livePluginConfig(config), { managedByDsh: true });
   registerTools(ctx, client);
 
   // Optional human-only slash commands. They are never exposed as tools and
@@ -179,4 +181,26 @@ export function apply(ctx: any, config: any = {}): void {
       sctx.effect(() => sctx.get("webServer").register(route), `kp-bridge: ${route.path}`);
     }
   });
+
+  // 0.7.0 lifecycle migration: a standalone login-autostart broker must not
+  // linger after DSH exits. Remove the old shortcut, then start the broker as
+  // a child of this DSH process (the broker exits when DSH exits/crashes).
+  try {
+    if (retireLegacyAutostart()) {
+      console.log("[dsh-credential-bridge] 已移除旧版 Windows 登录自启快捷方式；broker 现在随 DSH 启停。");
+    }
+  } catch {
+    /* best effort */
+  }
+  const timer = setTimeout(() => {
+    void client
+      .startBroker()
+      .then((r) => {
+        if (!r.ok) console.error("[dsh-credential-bridge] broker 自动启动失败: " + (r.error || "未知错误"));
+      })
+      .catch((e: any) => {
+        console.error("[dsh-credential-bridge] broker 自动启动异常: " + String(e?.message || e));
+      });
+  }, 0);
+  (timer as any).unref?.();
 }

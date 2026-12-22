@@ -98,6 +98,10 @@ export function defaultBrokerConfig(): Record<string, any> {
     },
     security: {
       idle_lock_minutes: 30,
+      // "standard": idle / lock-screen / resume auto-lock as configured below.
+      // "dsh_session": unlocked until manual lock, vault switch, or DSH exits
+      // (the broker's lifetime is owned by the DSH host process).
+      lock_mode: "standard" as "standard" | "dsh_session",
       auto_unlock: true,
       require_hello: false,
       lock_on_lock_screen: true,

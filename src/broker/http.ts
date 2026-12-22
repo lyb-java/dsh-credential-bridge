@@ -10,7 +10,7 @@ import { NotFoundError, ValidationError, VaultLockedError } from "./errors";
 import { extractDestinationsStrict, normHost, progKey, urlHost, validateArgv } from "./security";
 import { redactAll, localStamp } from "./util";
 
-const VERSION = "3.1.0";
+const VERSION = "3.2.0";
 
 export function brokerVersion(): string {
   return VERSION;
@@ -343,11 +343,14 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
             return;
           }
         }
+        const sessionLockMode = b.cfg?.security?.lock_mode === "dsh_session";
         let rememberedAt: number | null = null;
-        try {
-          rememberedAt = fs.statSync(b.masterFile).mtimeMs / 1000;
-        } catch {
-          rememberedAt = null;
+        if (!sessionLockMode) {
+          try {
+            rememberedAt = fs.statSync(b.masterFile).mtimeMs / 1000;
+          } catch {
+            rememberedAt = null;
+          }
         }
         send(res, 200, {
           ok: true,
@@ -357,12 +360,15 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
           database: b.vault.db,
           database_exists: fs.existsSync(b.vault.db),
           unlock: locked ? "locked" : b.vault.pw === null ? "key-file" : "master-password(memory)",
-          remembered: fs.existsSync(b.masterFile),
+          remembered: !sessionLockMode && fs.existsSync(b.masterFile),
           remembered_at: rememberedAt,
           unlocked_at: b.vault.unlockedAt || null,
           uptime_sec: Math.floor(Date.now() / 1000 - b.started),
           port: b.port,
           idle_lock_minutes: Number(b.cfg?.security?.idle_lock_minutes || 0),
+          lock_mode: sessionLockMode ? "dsh_session" : "standard",
+          managed: b.owner.managed === true,
+          owner_pid: b.owner.managed && b.owner.pid ? b.owner.pid : null,
           last_activity_sec: Math.round((b.lastActivity !== undefined ? nowMono(b) - b.lastActivity : 0) * 10) / 10,
         });
         return;
@@ -495,7 +501,7 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
           changed[sec] = {};
           for (const k of [
             "host_enforcement", "approve_unknown_hosts", "approval_mode",
-            "idle_lock_minutes", "lock_on_lock_screen", "lock_on_resume",
+            "idle_lock_minutes", "lock_on_lock_screen", "lock_on_resume", "lock_mode",
           ]) {
             if (result[sec] && k in result[sec]) changed[sec][k] = result[sec][k];
           }
@@ -552,8 +558,12 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
     }
     if (pathname === "/unlock") {
       const pw = String(body.password || "");
-      const remember = Boolean(body.remember);
       const sec = b.cfg?.security || {};
+      const sessionMode = sec.lock_mode === "dsh_session";
+      const requestedRemember = Boolean(body.remember);
+      // Never persist the master password in session-keep-unlocked mode:
+      // DSH restart must start locked and require a fresh human unlock.
+      const remember = requestedRemember && !sessionMode;
       const now = Date.now() / 1000;
       if (b.lockoutUntil && now < b.lockoutUntil) {
         send(res, 429, { error: `尝试过多，请 ${Math.floor(b.lockoutUntil - now) + 1} 秒后再试` });
@@ -592,7 +602,12 @@ async function handle(broker: Broker, req: http.IncomingMessage, res: http.Serve
         }
       }
       b.audit({ action: remember ? "unlock+remember" : "unlock", ok: true });
-      send(res, 200, { ok: true, locked: b.vault.isLocked(), remembered: remembered || fs.existsSync(b.masterFile) });
+      send(res, 200, {
+        ok: true,
+        locked: b.vault.isLocked(),
+        remembered: sessionMode ? false : remembered || fs.existsSync(b.masterFile),
+        remember_ignored: sessionMode && requestedRemember,
+      });
       return;
     }
     if (pathname === "/lock") {

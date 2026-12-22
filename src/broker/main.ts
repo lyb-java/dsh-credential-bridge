@@ -133,6 +133,10 @@ async function main(): Promise<number> {
   const token = ensureToken(auditStateDir);
   const auditLog = new AuditLog(auditStateDir);
   const broker = new Broker(cfg, vault, token, auditLog, auditStateDir, desktopApprover);
+  // A broker spawned by the DSH Host inherits an IPC channel and this marker.
+  // When DSH exits or crashes the pipe closes and `disconnect` shuts us down.
+  const managedByDsh = Boolean(process.env.KP_DSH_OWNED === "1" && process.channel);
+  broker.owner = { managed: managedByDsh, pid: managedByDsh ? process.ppid : null };
 
   let unlockedMsg = "";
   let backgroundUnlock = false;
@@ -161,7 +165,21 @@ async function main(): Promise<number> {
   } else {
     // Never block HTTP listen on DPAPI or a Windows Hello prompt: the UI can
     // show "locked" immediately, then observe the background unlock flip.
-    backgroundUnlock = cfg.security?.auto_unlock !== false && fs.existsSync(path.join(auditStateDir, "master.dpapi"));
+    // DSH-session lock mode never auto-unlocks: each DSH restart starts locked.
+    const masterFile = path.join(auditStateDir, "master.dpapi");
+    if (cfg.security?.lock_mode === "dsh_session") {
+      // Also purge a stale blob from before this mode was enabled (best effort;
+      // auto-unlock is skipped below regardless).
+      try {
+        if (fs.existsSync(masterFile)) fs.unlinkSync(masterFile);
+      } catch {
+        /* ignore */
+      }
+    }
+    backgroundUnlock =
+      cfg.security?.lock_mode !== "dsh_session" &&
+      cfg.security?.auto_unlock !== false &&
+      fs.existsSync(masterFile);
     unlockedMsg = backgroundUnlock
       ? "broker 已启动，正在用已记住的主密码（DPAPI）自动解锁…"
       : "凭证库处于锁定状态：在 DSH 侧栏「凭证桥」面板解锁，或运行 kp unlock。";
@@ -206,6 +224,14 @@ async function main(): Promise<number> {
       }
     }, 150).unref();
   };
+  if (managedByDsh) {
+    // Fired when the DSH Host process exits normally, crashes, or is killed:
+    // the OS closes the IPC pipe and the broker must not outlive its owner.
+    process.on("disconnect", () => {
+      console.log("[kp-broker] DSH 宿主已退出（IPC 断开），broker 随之关闭");
+      shutdown();
+    });
+  }
   server = createBrokerServer(broker, shutdown);
   const serverClosed = new Promise<void>((resolve) => server!.once("close", resolve));
 
@@ -234,7 +260,7 @@ async function main(): Promise<number> {
   console.log(`监听 http://${broker.host}:${broker.port}  （Ctrl+C 停止）`);
   console.log(`审计日志: ${auditLog.auditFile}`);
   console.log(`客户端  : node lib/kp.js status`);
-  broker.audit({ action: "start", db: cfg.database, entries: vault.entryCount(), port: broker.port });
+  broker.audit({ action: "start", db: cfg.database, entries: vault.entryCount(), port: broker.port, managed: managedByDsh });
 
   if (backgroundUnlock) {
     void (async () => {
@@ -283,6 +309,15 @@ async function main(): Promise<number> {
   clearInterval(heartbeat);
   syncWatcherStop();
   broker.audit({ action: "stop", port: broker.port });
+  // A connected IPC channel keeps the Node event loop alive; drop it on a
+  // normal /shutdown or SIGTERM so the process actually exits.
+  if (managedByDsh) {
+    try {
+      (process as any).disconnect?.();
+    } catch {
+      /* pipe already closed (owner gone) */
+    }
+  }
   return 0;
 }
 

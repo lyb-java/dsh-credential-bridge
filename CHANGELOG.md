@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — 2026-12-22
+
+### Added
+
+- **Session-keep unlock mode (`security.lock_mode: "dsh_session"`)** — the panel's Access policy page now has an **Unlock lifetime / lock mode** selector. Standard (default) keeps the existing idle (30 min), lock-screen and sleep/resume auto-locks. Selecting **Keep unlocked for this DSH session** stores `dsh_session` and, once the human unlocks, keeps the vault unlocked until a manual lock, a vault switch, or DSH exit/restart: idle time, screen lock and sleep/resume never auto-lock in this mode. The mode never stores or reads a DPAPI-remembered master password; switching to it deletes any existing `master.dpapi`, `/unlock` ignores `remember` (response `remember_ignored: true`), `/unlock` never writes a blob, startup does not auto-unlock, and every DSH start/restart begins locked and requires a fresh human unlock. The Overview page shows a persistent amber "Unlocked for this DSH session" notice and header badge while active; idle/lock-screen/resume controls remain stored but are disabled in the UI while session-keep is active and work again after switching back to Standard. Switching modes is audited as a policy save.
+- **Broker lifecycle is owned by the DSH host process** — plugin activation auto-starts the bundled broker as a non-detached child holding an IPC pipe (with PATH/Electron Node fallback as before). When DSH exits or crashes, the pipe closes / the child is terminated with the host, so the broker cannot keep serving after DSH is gone. Plugin HMR/module reload and the panel's Start broker adopt an already-running broker owned by the same DSH process instead of spawning a second one. A broker owned by a different live DSH process is never preempted or killed. Legacy/standalone brokers and older engine versions are shut down via `/shutdown` and replaced by a DSH-owned process; failures surface as an explicit panel error. The old Windows login-autostart shortcut (`KP-Broker.lnk`) is removed on first load, and `kp autostart on` is retired (status/off remain for cleanup).
+- `/health` now reports `lock_mode`, `managed`, and `owner_pid`; `/policy` snapshots and patches expose `lock_mode` (validated as `standard` or `dsh_session`). Managed shutdown releases the IPC channel so the process actually exits before a restart or replacement.
+
+### Changed
+
+- **Broker engine version 3.2.0** — the Host replaces pre-0.7 workers on startup/restart.
+- Broker config defaults, `broker/config.example.json`, the Host Config snapshot, README (English/Chinese), SECURITY, THREAT_MODEL (English/Chinese) and tests now document the two lock modes and the DSH-owned lifecycle boundary: while DSH runs, DSH-initiated JMG/lowcode/release calls can use the broker; after DSH closes there is no standalone broker, and `kp.py` remains only an HTTP client compatibility shim.
+
+### Tests
+
+- Pure broker unit tests verify `dsh_session` suppresses idle/lock-screen/resume locks, returns no auto-unlock master, rejects DPAPI remembering, ignores `/unlock` `remember`, deletes a stale blob when the mode is enabled, reports health/policy fields, validates unknown modes, and restores Standard locking after switching back.
+- `tests/runtime.test.mjs` adds an isolated DSH-host fixture: a managed broker starts under its host (`owner_pid` = host PID), stays locked at startup in session-keep mode even with a stale DPAPI blob present, is adopted rather than respawned across a module reload, restarts via `/shutdown` still owned by that host, and stops serving within seconds after the host is killed abruptly without any `/shutdown`.
+- Runtime/broker integration version expectations updated to 3.2.0.
+
+### Notes
+
+- Session-keep lowers friction while DSH is open but also lowers security during that run: screen lock, sleep and idle do not lock the vault. Anyone able to operate DSH on this computer can use credentials within the existing host allowlist/approval policy. Lock manually before leaving, and keep Standard mode where that tradeoff is not acceptable.
+- Released on top of the already-published 0.6.0 (`/secret` per-entry allowlist hardening).
+
 ## [0.6.0] — 2026-12-22
 
 ### Changed

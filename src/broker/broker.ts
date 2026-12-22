@@ -63,6 +63,8 @@ export class Broker {
   guardClock: [number, number] | null = null;
   desktopProbe: (() => boolean | null) | null = null;
   onConfigChanged?: () => void;
+  /** Set by main when this broker is owned by the DSH host process. */
+  owner: { managed: boolean; pid: number | null } = { managed: false, pid: null };
 
   constructor(cfg: any, vault: Vault, token: string, auditLog: AuditLog, stateDir: string, approver?: Approver) {
     this.cfg = cfg;
@@ -87,7 +89,11 @@ export class Broker {
   }
 
   autoLockIfIdle(now: number = monoSeconds()): boolean {
-    const minutes = Number(this.cfg?.security?.idle_lock_minutes || 0);
+    const sec = this.cfg?.security || {};
+    // DSH-session mode: stay unlocked for as long as this broker process lives.
+    // Process lifetime is owned by the DSH host; manual lock still works.
+    if (sec.lock_mode === "dsh_session") return false;
+    const minutes = Number(sec.idle_lock_minutes || 0);
     if (!(minutes > 0) || this.vault.isLocked()) return false;
     if (now - this.lastActivity >= minutes * 60) return this.lockNow("idle", { idle_minutes: minutes });
     return false;
@@ -113,6 +119,12 @@ export class Broker {
       this.guardClock = null;
       return false;
     }
+    if (sec.lock_mode === "dsh_session") {
+      // No lock-screen / sleep-resume lock either: the only boundaries are a
+      // manual lock, a vault switch, or the DSH-owned process exiting.
+      this.guardClock = null;
+      return false;
+    }
     const prev = this.guardClock;
     this.guardClock = [nowWall, nowMono];
     if (sec.lock_on_lock_screen && this.desktopProbe && this.desktopProbe() === true) {
@@ -132,7 +144,9 @@ export class Broker {
    */
   async reloadConfig(loadConfig: (p: string) => any): Promise<Record<string, any>> {
     const configPath = this.cfg._config_path || path.join(this.stateDir, "config.json");
+    const previousLockMode = this.cfg?.security?.lock_mode === "dsh_session" ? "dsh_session" : "standard";
     const newCfg = loadConfig(configPath);
+    const nextLockMode = newCfg.security?.lock_mode === "dsh_session" ? "dsh_session" : "standard";
     const dbOverride = this.cfg._database_override;
     if (dbOverride) {
       newCfg.database = dbOverride;
@@ -191,6 +205,17 @@ export class Broker {
       v.db = String(newCfg.database);
     }
     this.cfg = newCfg;
+    // DSH-session mode never keeps a remembered master password: otherwise the
+    // next DSH start would auto-unlock and defeat "locked again after restart".
+    // Also purge a leftover blob when leaving session mode, so switching back
+    // to Standard cannot resurrect a password remembered before session mode.
+    if (nextLockMode === "dsh_session" || previousLockMode === "dsh_session") {
+      try {
+        if (fs.existsSync(this.masterFile)) fs.unlinkSync(this.masterFile);
+      } catch {
+        /* ignore; auto-unlock is also skipped in this mode */
+      }
+    }
     this.touch();
     try {
       this.onConfigChanged?.();
@@ -496,6 +521,7 @@ export class Broker {
       },
       security: {
         idle_lock_minutes: Number(sec.idle_lock_minutes ?? 0) || 0,
+        lock_mode: sec.lock_mode === "dsh_session" ? "dsh_session" : "standard",
         auto_unlock: Boolean(sec.auto_unlock ?? true),
         require_hello: Boolean(sec.require_hello ?? false),
         unlock_max_attempts: Math.floor(Number(sec.unlock_max_attempts ?? 5) || 5),
@@ -530,6 +556,7 @@ export class Broker {
     const allowed = new Set([
       "host_enforcement", "approve_unknown_hosts", "approval_mode", "approval_timeout_sec",
       "idle_lock_minutes", "entry_hosts", "default_allow_hosts", "lock_on_lock_screen", "lock_on_resume",
+      "lock_mode",
     ]);
     const unknown = Object.keys(patch).filter((k) => !allowed.has(k));
     if (unknown.length) throw new ValidationError("不支持的配置项：" + unknown.sort().join(", "));
@@ -581,6 +608,12 @@ export class Broker {
         if (typeof patch[key] !== "boolean") throw new ValidationError(`${key} 必须是布尔值`);
         newSec[key] = patch[key];
       }
+    }
+    if ("lock_mode" in patch) {
+      if (patch.lock_mode !== "standard" && patch.lock_mode !== "dsh_session") {
+        throw new ValidationError("lock_mode 只能是 standard 或 dsh_session");
+      }
+      newSec.lock_mode = patch.lock_mode;
     }
     const cfgPath = this.cfg._config_path || path.join(this.stateDir, "config.json");
     const raw = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
@@ -637,6 +670,9 @@ export class Broker {
 
   // ------------------------------------------------------------ unlock helpers
   async rememberPassword(pw: string): Promise<void> {
+    if (this.cfg?.security?.lock_mode === "dsh_session") {
+      throw new ValidationError("会话保持解锁模式不保存主密码（DSH 重启后需重新解锁）");
+    }
     const blob = await dpapiProtect(pw, dpapiEntropy(this.vault.db));
     fs.mkdirSync(this.stateDir, { recursive: true });
     fs.writeFileSync(this.masterFile, blob);
@@ -644,6 +680,9 @@ export class Broker {
 
   async tryAutoUnlock(master: string | null, opts: { forceVerify?: boolean } = {}): Promise<{ master: string | null; note?: string }> {
     const sec = this.cfg.security || {};
+    if (sec.lock_mode === "dsh_session") {
+      return { master: null, note: "[auto-unlock] 会话保持解锁模式：不自动解锁，DSH 重启后需重新输入主密码" };
+    }
     if (master === null && sec.auto_unlock !== false && fs.existsSync(this.masterFile)) {
       try {
         if (sec.require_hello) {

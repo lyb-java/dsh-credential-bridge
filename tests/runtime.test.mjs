@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { BrokerClient, resolveConfig, resolvePaths } from "../lib/index.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { BrokerClient, resolveConfig, resolvePaths, retireLegacyAutostart } from "../lib/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KP_JS = path.join(ROOT, "lib", "kp.js");
@@ -112,6 +112,24 @@ fs.writeFileSync(path.join(state, "master.dpapi"), Buffer.from("stale-blob"));
 const client = new BrokerClient({ stateDir: state, brokerConfig: cfgPath });
 try {
   const paths = resolvePaths({ stateDir: state, brokerConfig: cfgPath });
+  // Legacy Windows login-autostart shortcut cleanup (uses APPDATA, temp dir here).
+  if (process.platform === "win32") {
+    const fakeAppData = path.join(tmp, "appdata");
+    const fakeStartup = path.join(fakeAppData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+    fs.mkdirSync(fakeStartup, { recursive: true });
+    const lnk = path.join(fakeStartup, "KP-Broker.lnk");
+    fs.writeFileSync(lnk, "legacy shortcut placeholder");
+    const oldAppData = process.env.APPDATA;
+    process.env.APPDATA = fakeAppData;
+    try {
+      assert.equal(retireLegacyAutostart(), true);
+      assert.equal(fs.existsSync(lnk), false);
+      assert.equal(retireLegacyAutostart(), false, "cleanup is idempotent");
+    } finally {
+      if (oldAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = oldAppData;
+    }
+  }
   assert.equal(paths.configPath, cfgPath);
   assert.equal(paths.brokerScript, path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "lib", "broker.js"));
   assert.equal(fs.existsSync(paths.brokerScript), true);
@@ -169,7 +187,7 @@ try {
   st = await client.status();
   assert.equal(st.online, true);
   assert.equal(st.health.database, newDb);
-  assert.equal(st.health.version, "3.1.0");
+  assert.equal(st.health.version, "3.2.0");
 
   // Online path change through the broker: locked, config backup, applies immediately.
   r = await client.setDatabase(oldDb);
@@ -264,7 +282,7 @@ try {
       res.on("close", () => (slowClosed = true));
       return; // never answer
     }
-    const body = JSON.stringify({ ok: true, version: "3.1.0", locked: true });
+    const body = JSON.stringify({ ok: true, version: "3.2.0", locked: true });
     res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
     res.end(body);
   });
@@ -321,6 +339,140 @@ try {
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(ctmp, { recursive: true, force: true });
+  }
+}
+
+// DSH-owned broker lifetime: starts as a managed child, survives a plugin
+// module reload by adoption, starts locked in dsh_session mode even when a
+// DPAPI blob exists, and exits when its DSH host dies without any /shutdown.
+{
+  const mroot = fs.mkdtempSync(path.join(os.tmpdir(), "kpb-managed-"));
+  const mstate = path.join(mroot, "state");
+  fs.mkdirSync(mstate, { recursive: true });
+  const mvault = path.join(mroot, "fake.kdbx");
+  fs.writeFileSync(mvault, Buffer.from("not-a-real-vault"));
+  const mcli = path.join(mroot, "keepassxc-cli.exe");
+  fs.writeFileSync(mcli, "");
+  const mport = await new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.on("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+  const mcfg = path.join(mroot, "config.json");
+  fs.writeFileSync(
+    mcfg,
+    JSON.stringify({
+      host: "127.0.0.1",
+      port: mport,
+      database: mvault,
+      keepassxc_cli: mcli,
+      index_file: path.join(mroot, "index.md"),
+      security: {
+        idle_lock_minutes: 0.05,
+        lock_mode: "dsh_session",
+        auto_unlock: true,
+        lock_on_lock_screen: true,
+        lock_on_resume: true,
+      },
+      policy: { host_enforcement: "off", approve_unknown_hosts: false, approval_mode: "dsh" },
+    }),
+  );
+  fs.writeFileSync(path.join(mstate, "master.dpapi"), Buffer.from("stale-dpapi-must-not-auto-unlock"));
+  const libUrl = pathToFileURL(path.join(ROOT, "lib", "index.js")).href;
+  const hostScript = path.join(mroot, "host-fixture.mjs");
+  fs.writeFileSync(
+    hostScript,
+    [
+      `import { BrokerClient } from ${JSON.stringify(libUrl)};`,
+      `const opts = { stateDir: ${JSON.stringify(mstate)}, brokerConfig: ${JSON.stringify(mcfg)} };`,
+      "const first = new BrokerClient(opts, { managedByDsh: true });",
+      "const r1 = await first.startBroker();",
+      `const again = await import(${JSON.stringify(libUrl + "?reload=1")});`,
+      "const second = new again.BrokerClient(opts, { managedByDsh: true });",
+      "const r2 = await second.startBroker();",
+      "const st = await second.status();",
+      "const r3 = await second.restartBroker();",
+      "const st3 = await second.status();",
+      "console.log('RESULT ' + JSON.stringify({ r1, r2, r3, online: st.online, version: st.health?.version, managed: st.health?.managed, owner: st.health?.owner_pid, locked: st.health?.locked, lock_mode: st.health?.lock_mode, online3: st3.online, version3: st3.health?.version, managed3: st3.health?.managed, owner3: st3.health?.owner_pid }));",
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+    "utf8",
+  );
+  const host = spawn(process.execPath, [hostScript], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  let hostOut = "";
+  let hostErr = "";
+  host.stdout.on("data", (d) => (hostOut += d));
+  host.stderr.on("data", (d) => (hostErr += d));
+  const view = new BrokerClient({ stateDir: mstate, brokerConfig: mcfg });
+  try {
+    const deadline = Date.now() + 30_000;
+    let line = null;
+    while (Date.now() < deadline) {
+      line = hostOut.split(/\r?\n/).find((l) => l.startsWith("RESULT "));
+      if (line) break;
+      if (host.exitCode !== null) throw new Error("managed host exited early: " + hostErr);
+      await sleep(200);
+    }
+    assert.ok(line, "host did not report start result: " + hostErr);
+    const res = JSON.parse(line.slice(7));
+    assert.equal(res.r1.ok, true, JSON.stringify(res));
+    assert.equal(res.r1.online, true);
+    assert.equal(res.r2.ok, true, JSON.stringify(res));
+    assert.equal(res.online, true);
+    assert.equal(res.version, "3.2.0");
+    assert.equal(res.managed, true);
+    assert.equal(res.owner, host.pid);
+    assert.equal(res.locked, true, "session mode must start locked even when a DPAPI blob exists");
+    assert.equal(res.lock_mode, "dsh_session");
+    // A managed /shutdown must release the IPC channel and actually exit so
+    // restart can bring up a fresh DSH-owned broker.
+    assert.equal(res.r3.ok, true, JSON.stringify(res));
+    assert.equal(res.online3, true);
+    assert.equal(res.version3, "3.2.0");
+    assert.equal(res.managed3, true);
+    assert.equal(res.owner3, host.pid);
+    const h = await view.health();
+    assert.equal(h.status, 200, JSON.stringify(h.json));
+    assert.equal(h.json.managed, true);
+    assert.equal(h.json.owner_pid, host.pid);
+
+    // Kill the DSH host abruptly: no plugin dispose and no /shutdown call.
+    const exited = host.exitCode !== null ? Promise.resolve() : new Promise((resolve) => host.once("exit", resolve));
+    host.kill();
+    await exited;
+    const stopDeadline = Date.now() + 10_000;
+    let stopped = false;
+    while (Date.now() < stopDeadline) {
+      const after = await view.health();
+      if (!(after.status === 200 && after.json?.ok === true)) {
+        stopped = true;
+        break;
+      }
+      await sleep(250);
+    }
+    assert.equal(stopped, true, "managed broker must exit after its DSH host dies");
+    // Abrupt host death may terminate the broker immediately (Windows job)
+    // instead of letting it write a graceful stop record; the invariant under
+    // test is that it does not keep serving. The start record proves it ran
+    // as a DSH-owned process.
+    const audit = fs.readFileSync(path.join(mstate, "audit.log"), "utf8");
+    assert.match(audit, /"action":"start"[^\n]*"managed":true/);
+  } finally {
+    try {
+      host.kill();
+    } catch {
+      /* already gone */
+    }
+    try {
+      await view.call("POST", "/shutdown", {}, 1500);
+    } catch {
+      /* already gone */
+    }
+    await sleep(300);
+    fs.rmSync(mroot, { recursive: true, force: true });
   }
 }
 

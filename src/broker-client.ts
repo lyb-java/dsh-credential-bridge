@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,39 @@ const PACKAGE_ROOT = (() => {
   }
 })();
 
-const BROKER_ENGINE_VERSION = "3.1.0";
+const BROKER_ENGINE_VERSION = "3.2.0";
+
+/**
+ * Remove the legacy Windows startup shortcut. From 0.7.0 the broker is owned
+ * by the DSH host process, so a login-time standalone broker must not linger.
+ * Returns true when a shortcut was removed.
+ */
+export function retireLegacyAutostart(): boolean {
+  if (process.platform !== "win32") return false;
+  try {
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    const lnk = path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "KP-Broker.lnk");
+    if (!fs.existsSync(lnk)) return false;
+    fs.unlinkSync(lnk);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface ManagedBrokerState {
+  /** Live child handles owned by this DSH process (survive plugin HMR). */
+  children: Map<string, ReturnType<typeof spawn>>;
+  /** In-flight starts keyed by state dir + address, to avoid double spawns. */
+  starts: Map<string, Promise<any>>;
+}
+
+const MANAGED_STATE_KEY = Symbol.for("dsh-credential-bridge.managed-broker-state.v1");
+function managedBrokerState(): ManagedBrokerState {
+  const g = globalThis as any;
+  if (!g[MANAGED_STATE_KEY]) g[MANAGED_STATE_KEY] = { children: new Map(), starts: new Map() };
+  return g[MANAGED_STATE_KEY] as ManagedBrokerState;
+}
 
 export function resolvePaths(cfg: BridgePluginConfig = {}): BridgePaths {
   const stateDir = resolveStateDir(cfg.stateDir);
@@ -153,6 +186,7 @@ interface PolicyView {
   lockOnResume: boolean;
   autoUnlock: boolean;
   requireHello: boolean;
+  lockMode: "standard" | "dsh_session";
 }
 
 const DEFAULT_POLICY: PolicyView = {
@@ -167,6 +201,7 @@ const DEFAULT_POLICY: PolicyView = {
   lockOnResume: false,
   autoUnlock: true,
   requireHello: false,
+  lockMode: "standard",
 };
 
 function policyFromRaw(raw: any): PolicyView {
@@ -189,6 +224,7 @@ function policyFromRaw(raw: any): PolicyView {
     lockOnResume: sec.lock_on_resume === true,
     autoUnlock: sec.auto_unlock !== false,
     requireHello: sec.require_hello === true,
+    lockMode: sec.lock_mode === "dsh_session" ? "dsh_session" : "standard",
   };
 }
 
@@ -211,6 +247,7 @@ function policyFromBroker(raw: any): PolicyView {
     lockOnResume: s.lock_on_resume === true || s.lockOnResume === true,
     autoUnlock: s.auto_unlock !== false && s.autoUnlock !== false,
     requireHello: s.require_hello === true || s.requireHello === true,
+    lockMode: s.lock_mode === "dsh_session" || s.lockMode === "dsh_session" ? "dsh_session" : "standard",
   };
 }
 
@@ -225,6 +262,7 @@ export interface PolicyPatch {
   default_allow_hosts?: string[];
   lock_on_lock_screen?: boolean;
   lock_on_resume?: boolean;
+  lock_mode?: "standard" | "dsh_session";
 }
 
 /**
@@ -233,7 +271,11 @@ export interface PolicyPatch {
  * already redacted / usage-only.
  */
 export class BrokerClient {
-  constructor(private readonly cfg: BridgePluginConfig = {}) {}
+  constructor(
+    private readonly cfg: BridgePluginConfig = {},
+    /** Host creates the client with managedByDsh=true: broker follows DSH lifetime. */
+    private readonly options: { managedByDsh?: boolean } = {},
+  ) {}
 
   paths(): BridgePaths {
     return resolvePaths(this.cfg);
@@ -578,23 +620,86 @@ export class BrokerClient {
     return out;
   }
 
-  /** Spawn the bundled Node broker detached, then wait until /health answers. Never unlocks. */
-  async startBroker(): Promise<{ ok: boolean; online: boolean; locked?: boolean; error?: string }> {
+  private managedKey(): string {
     const p = this.paths();
+    const { host, port } = this.address();
+    return `${p.stateDir.toLowerCase()}|${host}|${port}`;
+  }
+
+  /**
+   * Stop a standalone / older broker so a DSH-owned one can take the port.
+   * Never kills a broker owned by a different live DSH process.
+   */
+  private async stopExistingForManaged(): Promise<string | null> {
+    await this.call("POST", "/shutdown", {}, 5000);
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      await sleep(250);
+      const h = await this.health();
+      if (!(h.status === 200 && h.json?.ok === true)) return null;
+    }
+    return "检测到旧 broker 进程仍在运行，未能自动切换为随 DSH 启停；请先停止旧 broker 后重试。";
+  }
+
+  /**
+   * Spawn the bundled Node broker and wait until /health answers. Never unlocks.
+   * With `managedByDsh`, the broker is a non-detached child holding an IPC
+   * channel: it exits by itself when the DSH host process goes away. A second
+   * call in the same DSH process adopts the live broker instead of respawning.
+   */
+  async startBroker(): Promise<{ ok: boolean; online: boolean; locked?: boolean; error?: string }> {
+    if (this.options.managedByDsh === true) {
+      const st = managedBrokerState();
+      const key = this.managedKey();
+      const pending = st.starts.get(key);
+      if (pending) return await pending;
+      const run = this.startBrokerNow();
+      st.starts.set(key, run);
+      try {
+        return await run;
+      } finally {
+        if (st.starts.get(key) === run) st.starts.delete(key);
+      }
+    }
+    return await this.startBrokerNow();
+  }
+
+  private async startBrokerNow(): Promise<{ ok: boolean; online: boolean; locked?: boolean; error?: string }> {
+    const p = this.paths();
+    const managed = this.options.managedByDsh === true;
     if (p.configError) return { ok: false, online: false, error: p.configError };
     if (!fs.existsSync(p.brokerScript)) {
       return { ok: false, online: false, error: "内置 broker 文件缺失，请重新安装插件" };
     }
     const existing = await this.health();
     if (existing.status === 200 && existing.json?.ok === true) {
-      if (existing.json.version === BROKER_ENGINE_VERSION) {
+      if (!managed) {
+        if (existing.json.version === BROKER_ENGINE_VERSION) {
+          return { ok: true, online: true, locked: existing.json.locked === true };
+        }
+        return {
+          ok: false,
+          online: true,
+          error: `检测到旧版 broker 仍在运行（v${existing.json.version || "?"}）。请到「自检」点「重启 broker」切换到内置 Node 引擎。`,
+        };
+      }
+      const isManaged = existing.json.managed === true;
+      const ownerPid = typeof existing.json.owner_pid === "number" ? existing.json.owner_pid : null;
+      if (isManaged && ownerPid !== null && ownerPid !== process.pid) {
+        return {
+          ok: false,
+          online: true,
+          error: `凭证桥正由另一个 DSH 进程（PID ${ownerPid}）托管；本进程不会抢占它。请关闭另一个 DSH 后重试。`,
+        };
+      }
+      if (existing.json.version === BROKER_ENGINE_VERSION && isManaged && ownerPid === process.pid) {
         return { ok: true, online: true, locked: existing.json.locked === true };
       }
-      return {
-        ok: false,
-        online: true,
-        error: `检测到旧版 broker 仍在运行（v${existing.json.version || "?"}）。请到「自检」点「重启 broker」切换到内置 Node 引擎。`,
-      };
+      // Standalone legacy broker (login autostart / old version / manual run) or
+      // an older broker owned by this same DSH process: shut it down and replace
+      // with a broker whose lifetime follows this DSH process.
+      const failed = await this.stopExistingForManaged();
+      if (failed) return { ok: false, online: true, error: failed };
     }
     const runtimes = this.nodeRuntimeCandidates();
     if (!runtimes.length) {
@@ -617,15 +722,18 @@ export class BrokerClient {
         logFd = fs.openSync(path.join(p.stateDir, "broker.log"), "a");
         child = spawn(rt.command, args, {
           cwd: PACKAGE_ROOT,
-          detached: true,
-          stdio: ["ignore", logFd, logFd],
+          detached: !managed,
+          stdio: (managed ? ["ignore", logFd, logFd, "ipc"] : ["ignore", logFd, logFd]) as any,
           windowsHide: true,
-          env: { ...rt.env, KP_STATE_DIR: p.stateDir },
+          env: {
+            ...rt.env,
+            KP_STATE_DIR: p.stateDir,
+            ...(managed ? { KP_DSH_OWNED: "1", KP_OWNER_PID: String(process.pid) } : {}),
+          },
         });
         child.on("error", (e: Error) => {
           spawnErr = String(e?.message || e);
         });
-        child.unref();
       } catch (e: any) {
         lastErr = `无法启动内置 broker（${rt.command}）：${String(e?.message || e)}`;
         continue;
@@ -653,6 +761,24 @@ export class BrokerClient {
         if (exited) break;
         const h = await this.health();
         if (h.status === 200 && h.json?.ok === true) {
+          if (managed) {
+            // Must be the managed broker owned by this exact DSH process.
+            if (h.json.managed !== true || h.json.owner_pid !== process.pid) continue;
+            const key = this.managedKey();
+            const children = managedBrokerState().children;
+            children.set(key, child);
+            child.once("exit", () => {
+              if (children.get(key) === child) children.delete(key);
+            });
+            try {
+              child.unref();
+              (child as any).channel?.unref?.();
+            } catch {
+              /* best effort: unref just lets DSH exit without waiting for the child */
+            }
+          } else {
+            child.unref();
+          }
           return { ok: true, online: true, locked: h.json.locked === true };
         }
       }
@@ -678,6 +804,20 @@ export class BrokerClient {
   /** Gracefully stop the broker via /shutdown and start it again. */
   async restartBroker(): Promise<{ ok: boolean; online: boolean; locked?: boolean; error?: string }> {
     const h = await this.health();
+    if (
+      this.options.managedByDsh === true &&
+      h.status === 200 &&
+      h.json?.ok === true &&
+      h.json?.managed === true &&
+      typeof h.json?.owner_pid === "number" &&
+      h.json.owner_pid !== process.pid
+    ) {
+      return {
+        ok: false,
+        online: true,
+        error: `凭证桥正由另一个 DSH 进程（PID ${h.json.owner_pid}）托管；本进程不会重启它。请关闭另一个 DSH 后重试。`,
+      };
+    }
     if (h.status === 200 && h.json?.ok === true) {
       await this.call("POST", "/shutdown", {}, 5000);
       const deadline = Date.now() + 8000;
