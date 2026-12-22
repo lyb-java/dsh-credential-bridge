@@ -115,7 +115,7 @@ pnpm build          # lib/index.js + lib/client.js + lib/broker.js + lib/kp.js
 # node lib/broker.js --config "%LOCALAPPDATA%/kp-broker/config.json"
 ```
 
-标准模式下 broker 启动时若已有 DPAPI 记住的主密码会自动解锁，否则保持锁定，请在 DSH 面板输入主密码；会话保持模式下每次 DSH 启动/重启都以锁定态启动，必须人工解锁，且不写入 `master.dpapi`。DSH 运行期间，由 DSH 会话发起的 JMG/低代码/发布流程（例如 `jenkins-release` 技能用原生 `cred_http`/`cred_exec`）仍可通过本机回环 broker 使用凭证；DSH 关闭后这些外部命令会得到 broker 未运行错误，这是有意的生命周期边界。旧版 `kp.py` CLI 和 `~/.agents/jenkins.sh` 辅助脚本已于 2026-12-22 删除；随包保留的 `lib/kp.js` CLI 只供人工排障，仍与 broker 原生同源：
+标准模式下 broker 启动时若已有 DPAPI 记住的主密码会自动解锁，否则保持锁定，请在 DSH 面板输入主密码；会话保持模式下每次 DSH 启动/重启都以锁定态启动，必须人工解锁，且不写入 `master.dpapi`。DSH 运行期间，由 DSH 会话发起的 JMG/低代码等 DSH 原生流程（用 `cred_http`/`cred_exec`）仍可通过本机回环 broker 使用凭证；DSH 关闭后这些外部命令会得到 broker 未运行错误，这是有意的生命周期边界。随包保留的 `lib/kp.js` CLI 只供人工排障，仍与 broker 原生同源：
 
 ```bash
 node lib/kp.js status
@@ -129,7 +129,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart off|status      # 清理/查看旧版登录自启（on 已移除）
 ```
 
-`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置。旧版 Python 辅助脚本已移除，新部署不需要 Python；随包 CLI 不是常驻服务，也不是独立启动入口。
+`kp` 的密码输入不回显、不经过 argv；`unlock` 也支持 `--password-stdin` 供脚本使用。CLI 读取同一状态目录配置。新部署不需要 Python；随包 CLI 不是常驻服务，也不是独立启动入口。
 
 ### 安装 DSH 插件（从本地克隆目录）
 
@@ -202,7 +202,7 @@ CI 在 Ubuntu 跑类型/构建/单测/secret scan/pack check；Windows 安装 Ke
 
 ## 已知限制
 
-- **生命周期边界（0.7.0 起）**：broker 只随 DSH 宿主进程存在，DSH 关闭后不再有独立常驻 broker。由 DSH 会话发起的 AI 调用（JMG、低代码、发布流程等）在 DSH 运行期间正常；如果直接在终端人工运行 `lib/kp.js` 或外部 JMG 而不启动 DSH，会得到「broker 未运行」。旧版 `kp.py` CLI 与 `jenkins.sh` 辅助脚本已删除；`kp autostart on` 已移除。
+- **生命周期边界（0.7.0 起）**：broker 只随 DSH 宿主进程存在，DSH 关闭后不再有独立常驻 broker。由 DSH 会话发起的 AI 调用（JMG、低代码等 DSH 原生流程）在 DSH 运行期间正常；如果直接在终端人工运行 `lib/kp.js` 或外部 JMG 而不启动 DSH，会得到「broker 未运行」。`kp autostart on` 已移除。
 - **会话保持解锁的取舍**：`lock_mode=dsh_session` 期间电脑锁屏、睡眠或长时间空闲都不会锁定；任何能操作这台电脑上 DSH 会话的人都能在既有主机白名单/审批策略内使用凭证，离开前请手动锁定。该模式不保存主密码，所以每次关闭/重启 DSH 后必须人工再解锁一次；它不改变同用户进程信任边界。
 - **Windows 专属增强**：DPAPI 记住/自动解锁与锁屏监测仅 Windows（其他平台手动解锁）。锁屏探测用 PowerShell 常驻监听尽力而为；睡眠判断用 wall clock 与 monotonic 的差值。
 - **不是通用密码库管理界面**：DSH 面板不编辑条目；broker 的写入/SSH 端点保留给兼容用途，不作为模型工具暴露。

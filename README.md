@@ -116,7 +116,7 @@ The template enables strict host allowlisting, DSH approvals for unknown hosts, 
 # node lib/broker.js --config "%LOCALAPPDATA%/kp-broker/config.json"
 ```
 
-In Standard mode the broker auto-unlocks at startup when a DPAPI-remembered master password exists, otherwise it waits for the panel. In session-keep mode every DSH start/restart comes up locked, requires a human unlock, and never writes `master.dpapi`. While DSH is running, calls initiated inside DSH (JMG, lowcode, and release flows such as the `jenkins-release` skill using the native `cred_http`/`cred_exec` tools) can use the loopback broker; after DSH closes those external commands get a broker-not-running error by design. The legacy `kp.py` CLI and `~/.agents/jenkins.sh` helper were removed on 2026-12-22; the bundled `lib/kp.js` CLI remains only for manual diagnostics and talks to the same loopback API:
+In Standard mode the broker auto-unlocks at startup when a DPAPI-remembered master password exists, otherwise it waits for the panel. In session-keep mode every DSH start/restart comes up locked, requires a human unlock, and never writes `master.dpapi`. While DSH is running, calls initiated inside DSH (JMG, lowcode, and other DSH-native flows using `cred_http`/`cred_exec`) can use the loopback broker; after DSH closes those external commands get a broker-not-running error by design. The bundled `lib/kp.js` CLI remains for manual diagnostics and talks to the same loopback API:
 
 ```bash
 node lib/kp.js status
@@ -130,7 +130,7 @@ node lib/kp.js audit verify
 node lib/kp.js autostart off|status      # inspect/remove the legacy shortcut (on was removed)
 ```
 
-Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. The legacy Python helper was removed; new installs need no Python. The bundled CLI is not a daemon or an independent launcher.
+Passwords in `kp unlock` are hidden or read from `--password-stdin`, never argv. No Python runtime is required; the bundled CLI is not a daemon or an independent launcher.
 
 ### Install the plugin from this checkout
 
@@ -201,7 +201,7 @@ The release was also verified in a real browser against an isolated DSH web prof
 
 ## Limitations
 
-- **Lifecycle boundary (since 0.7.0)**: the broker exists only while its DSH host process does; there is no standalone daemon after DSH closes. AI-initiated calls from inside DSH (JMG, lowcode, release flows) work while DSH is open using `cred_http`/`cred_exec`; running `lib/kp.js` manually in a terminal or an external JMG without DSH gets a broker-not-running error. The legacy `kp.py` CLI and `jenkins.sh` helper were removed; `kp autostart on` was removed.
+- **Lifecycle boundary (since 0.7.0)**: the broker exists only while its DSH host process does; there is no standalone daemon after DSH closes. AI-initiated calls from inside DSH (JMG, lowcode, other DSH-native flows) work while DSH is open using `cred_http`/`cred_exec`; running `lib/kp.js` manually in a terminal or an external JMG without DSH gets a broker-not-running error. `kp autostart on` was removed.
 - **Session-keep tradeoff**: while `lock_mode=dsh_session` is active, screen lock, sleep and long idle periods do not lock the vault. Anyone who can operate DSH on this computer can use credentials within the existing host allowlist/approval policy, so lock manually before leaving. The mode stores no master password, so every DSH close/restart requires a fresh human unlock; it does not change the same-user process trust boundary.
 - **Windows-only enhancements**: DPAPI remember/auto-unlock and lock-screen detection (other platforms use manual unlock). Lock-screen detection is best-effort via a persistent PowerShell watcher; resume detection uses wall-clock vs monotonic drift.
 - **Not a general vault editor**: the DSH panel does not edit entries; broker write/SSH endpoints remain for compatibility and are not model tools.
