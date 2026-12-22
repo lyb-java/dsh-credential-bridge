@@ -10,7 +10,7 @@
 
 ![凭证桥工作台](docs/preview.svg)
 
-> 状态：`0.7.0`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.7.0 把 broker 生命周期改为**随 DSH 宿主进程启停**（崩溃自清、插件热重载接管、移除旧版登录自启），并新增「**本次 DSH 会话保持解锁**」模式：解锁后空闲、锁屏、睡眠都不锁，直到手动锁定、切换凭证库或 DSH 退出/重启；该模式不使用、不保存 DPAPI 记住的主密码。0.6.0 加固给可信本机工具（jdbc-mcp-guard）的 `POST /secret` 密码释放（按条目显式白名单、审计 fail-closed）；六个模型工具仍不返回密码。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
+> 状态：`0.7.1`，在 DSH 0.3.0-rc.2 / Node 22+ / KeePassXC CLI 2.7 上验证。Windows 是主目标（DPAPI、锁屏/唤醒监测）；Node broker 在 macOS/Linux 也可手动解锁使用。详见[已知限制](#已知限制)。0.7.1 修复 Windows 超时路径：中止凭证命令不再把 broker 事件循环阻塞约 2.5 秒。0.7.0 把 broker 生命周期改为**随 DSH 宿主进程启停**（崩溃自清、插件热重载接管、移除旧版登录自启），并新增「**本次 DSH 会话保持解锁**」模式：解锁后空闲、锁屏、睡眠都不锁，直到手动锁定、切换凭证库或 DSH 退出/重启；该模式不使用、不保存 DPAPI 记住的主密码。0.6.0 加固给可信本机工具（jdbc-mcp-guard）的 `POST /secret` 密码释放（按条目显式白名单、审计 fail-closed）；六个模型工具仍不返回密码。更早变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么
 
@@ -74,7 +74,7 @@
 ### 从 Release 安装（推荐，无需构建）
 
 1. 在 DeepSeek Harness 打开 **插件 → 添加插件**。
-2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.7.0/dsh-credential-bridge-0.7.0.tgz`；开发时可改填本地克隆目录。
+2. 粘贴 Release 压缩包地址 `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.7.1/dsh-credential-bridge-0.7.1.tgz`；开发时可改填本地克隆目录。
 3. 启用 **凭证桥**（`dsh-credential-bridge`）。bundle 页会显示详情插图和来源位置。
 4. 打开左侧栏 **凭证桥**。首次启动会在用户状态目录 `%LOCALAPPDATA%/kp-broker/config.json` 生成默认配置（旧版在包内 `broker/config.json` 的配置会自动迁移过来并保留原文件）。
 5. 如果还没配置凭证库：在概览的「凭证库文件 → 更改路径」填入你的 `.kdbx` 绝对路径并保存（broker 未启动时也能保存）。`keepassxc_cli` 可在 `%LOCALAPPDATA%/kp-broker/config.json` 里改为绝对路径（默认走 `PATH`）。

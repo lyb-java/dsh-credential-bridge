@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 export interface RunResult {
   rc: number;
@@ -51,11 +51,13 @@ export function runProcess(exe: string, args: string[], opts: RunOptions = {}): 
     let aborted = false;
     let timer: NodeJS.Timeout | undefined;
     let killFallback: NodeJS.Timeout | undefined;
+    let directKill: NodeJS.Timeout | undefined;
     const finish = (r: RunResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(killFallback);
+      clearTimeout(directKill);
       opts.signal?.removeEventListener("abort", onAbort);
       resolve(r);
     };
@@ -69,20 +71,33 @@ export function runProcess(exe: string, args: string[], opts: RunOptions = {}): 
         return;
       }
       if (process.platform === "win32") {
+        // `taskkill /T /F` walks and kills the whole tree, but spawning it
+        // synchronously blocked the broker event loop for up to its 2.5s
+        // timeout (a timed-out credential child could stall every HTTP
+        // request). Run it asynchronously and terminate the direct child
+        // shortly after so timeout/abort still settles promptly when
+        // taskkill is missing, slow or already done.
+        const pid = child.pid;
         try {
-          spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
             windowsHide: true,
-            timeout: 2500,
             stdio: "ignore",
           });
+          killer.on("error", () => {
+            /* direct kill below is the fallback */
+          });
+          killer.unref();
         } catch {
           /* fall through to direct kill */
         }
-        try {
-          child.kill();
-        } catch {
-          /* ignore */
-        }
+        directKill = setTimeout(() => {
+          try {
+            child.kill();
+          } catch {
+            /* already exited */
+          }
+        }, 250);
+        directKill.unref?.();
         return;
       }
       const signalGroup = (signal: NodeJS.Signals) => {

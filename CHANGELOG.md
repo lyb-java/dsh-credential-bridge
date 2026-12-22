@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] — 2026-12-22
+
+### Fixed
+
+- **Windows timeout/abort no longer blocks the broker event loop for ~2.5s** — `runProcess` previously ran `taskkill /T /F` through synchronous `spawnSync` (2.5s timeout), so timing out or aborting a credential command stalled every concurrent broker HTTP request and made the process-timeout unit test take ~2.5–3.1s on loaded machines (seen as a failure on this Windows host where the suite asserts <3s). `taskkill` is now spawned asynchronously (unref'd, errors ignored), with a direct `child.kill()` fallback after 250ms; the timeout test settles in ~0.5s and keeps the same `rc=124` / `rc=130` contract. `lib/broker.js` rebuilt.
+
+### Tests
+
+- Full local suite: 42 tests, 41 passed / 1 failed before the fix (the Windows timeout-settle assertion at 3058ms vs <3000ms), re-run after the fix to confirm green; timeout case re-checked in isolation (541ms).
+
 ## [0.7.0] — 2026-12-22
 
 ### Added

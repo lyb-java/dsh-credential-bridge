@@ -10,7 +10,7 @@ A native DSH plugin plus a **bundled Node/TypeScript broker**. The broker unlock
 
 ![Credential bridge workbench](docs/preview.svg)
 
-> Status: `0.7.0` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.7.0 makes the broker **start and stop with the DSH host process** (self-cleanup on crash, adoption across plugin HMR, removal of the legacy login shortcut) and adds **Keep unlocked for this DSH session**: after one manual unlock, idle time, screen lock and sleep never lock it; only a manual lock, a vault switch, or DSH exit/restart does. That mode neither uses nor stores a DPAPI-remembered master password. 0.6.0 hardened the trusted-local `POST /secret` release (explicit per-entry allowlist, fail-closed audit); the six model tools still never return passwords. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
+> Status: `0.7.1` — verified with DSH 0.3.0-rc.2, Node 22+, KeePassXC CLI 2.7. Windows is the primary target (DPAPI, lock-screen watcher); the Node broker also runs on macOS/Linux with manual unlock. See [Limitations](#limitations). 0.7.1 fixes the Windows timeout path so aborting a credential command no longer blocks the broker event loop for ~2.5s. 0.7.0 makes the broker **start and stop with the DSH host process** (self-cleanup on crash, adoption across plugin HMR, removal of the legacy login shortcut) and adds **Keep unlocked for this DSH session**: after one manual unlock, idle time, screen lock and sleep never lock it; only a manual lock, a vault switch, or DSH exit/restart does. That mode neither uses nor stores a DPAPI-remembered master password. 0.6.0 hardened the trusted-local `POST /secret` release (explicit per-entry allowlist, fail-closed audit); the six model tools still never return passwords. Earlier history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why
 
@@ -74,7 +74,7 @@ Unlocking, locking, remember/forget, approval decisions and vault-path changes a
 ### Install from a release (recommended, no build)
 
 1. Open **Plugins → Add plugin** in DeepSeek Harness.
-2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.7.0/dsh-credential-bridge-0.7.0.tgz` (or use a local checkout for development).
+2. Paste `https://github.com/lyb-java/dsh-credential-bridge/releases/download/v0.7.1/dsh-credential-bridge-0.7.1.tgz` (or use a local checkout for development).
 3. Enable **Credential bridge** (`dsh-credential-bridge`).
 4. Open **Credential bridge** in the sidebar. On first run the plugin creates `%LOCALAPPDATA%/kp-broker/config.json`; a legacy `<package>/broker/config.json` is copied there once during migration.
 5. If the vault path is not set, use **Overview → Vault file → Change path**, enter the absolute `.kdbx` path and save. This works even while the broker is offline. Set an absolute `keepassxc_cli` in `config.json` if it is not on `PATH`.
