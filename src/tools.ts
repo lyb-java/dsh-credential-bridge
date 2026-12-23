@@ -53,6 +53,14 @@ export function registerTools(ctx: any, client: BrokerClient): void {
       }
       const h = st.health || {};
       const sessionMode = h.lock_mode === "dsh_session" || st.policy?.lockMode === "dsh_session";
+      const idleMinutes = Number(h.idle_lock_minutes ?? st.policy?.idleLockMinutes ?? 0) || 0;
+      const lockOnScreen = h.lock_on_lock_screen === true || st.policy?.lockOnLockScreen === true;
+      const lockOnResume = h.lock_on_resume === true || st.policy?.lockOnResume === true;
+      const autoLockSummary = [
+        `空闲=${idleMinutes > 0 ? `${idleMinutes} 分钟` : "关闭"}`,
+        `锁屏=${lockOnScreen ? "开" : "关"}`,
+        `睡眠唤醒=${lockOnResume ? "开" : "关"}`,
+      ].join("；");
       return [
         `凭证桥 kp-broker v${h.version || "?"}`,
         h.locked ? "状态：已锁定（AI 的凭证请求会返回 423，需要用户解锁）" : `状态：运行中，已解锁（${h.entries ?? "?"} 个条目）`,
@@ -61,7 +69,7 @@ export function registerTools(ctx: any, client: BrokerClient): void {
           : `主密码：${h.remembered ? "已用 DPAPI 记住" : "未记住（重启后需解锁一次）"}`,
         sessionMode
           ? "自动锁定：会话保持（空闲/锁屏/睡眠不锁，直到手动锁定、切换凭证库或 DSH 退出/重启）"
-          : `空闲自动锁定：${Number(h.idle_lock_minutes) > 0 ? `${h.idle_lock_minutes} 分钟` : "关闭"}`,
+          : `自动锁定：${autoLockSummary}${idleMinutes === 0 && (lockOnScreen || lockOnResume) ? "（空闲锁已关，但其余自动锁仍会触发）" : ""}`,
         `策略：主机白名单=${st.policy?.hostEnforcement === "enforce" ? "enforce" : "off"}；未知主机审批=${st.policy?.approveUnknownHosts ? `开（${st.policy?.approvalMode === "dsh" ? "DSH 内审批卡" : "桌面弹窗"}）` : "关"}`,
       ].join("\n");
     },

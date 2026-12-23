@@ -50,6 +50,46 @@ try {
   const run = (name, args) => tools.get(name).execute(args, exec);
   await run("cred_status", {});
   assert.equal(statusSignals[0], signal, "cred_status must forward exec.signal to status()");
+
+  // cred_status must disclose every active auto-lock trigger, not just idle.
+  const lockTools = new Map();
+  registerTools(
+    {
+      tools: { register(tool) { lockTools.set(tool.name, tool); return () => {}; } },
+      effect(fn) { return fn(); },
+    },
+    {
+      async status() {
+        return {
+          online: true,
+          health: {
+            version: "0.7.1",
+            locked: false,
+            entries: 3,
+            remembered: true,
+            idle_lock_minutes: 0,
+          },
+          policy: {
+            hostEnforcement: "off",
+            approveUnknownHosts: false,
+            approvalMode: "tk",
+            idleLockMinutes: 0,
+            lockOnLockScreen: true,
+            lockOnResume: true,
+            lockMode: "standard",
+          },
+        };
+      },
+      async call() {
+        return { status: 200, json: { ok: true } };
+      },
+    },
+  );
+  const lockStatus = await lockTools.get("cred_status").execute({}, exec);
+  assert.match(lockStatus, /空闲=关闭/, "cred_status should report the idle trigger");
+  assert.match(lockStatus, /锁屏=开/, "cred_status should report the lock-screen trigger");
+  assert.match(lockStatus, /睡眠唤醒=开/, "cred_status should report the sleep/resume trigger");
+  assert.match(lockStatus, /仍会触发/, "cred_status should warn when idle is off but other triggers remain active");
   await run("cred_list", { query: "demo", limit: 5 });
   await run("cred_list", {});
   await run("cred_http", { entry: "demo", url: "http://127.0.0.1/", timeout_sec: 7 });

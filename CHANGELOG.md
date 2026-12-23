@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **空闲自动锁定关闭后仍会锁定的可见性** — 标准模式下 `idle_lock_minutes=0` 只关闭空闲定时锁，锁屏与睡眠唤醒的自动锁定由 `lock_on_lock_screen` / `lock_on_resume` 独立控制；此前界面概览和 `cred_status` 只显示空闲锁为“关闭”，容易误以为全部自动锁定已关闭。现在概览页与访问策略页单独展示锁屏/唤醒开关，空闲为 0 但其余开关仍开启时给出醒目提示，`cred_status` 也会列出全部自动锁定触发条件。未改变 `dsh_session` 或任何锁定的执行语义。
+
 ## [0.7.1] — 2026-12-22
 
 ### Fixed

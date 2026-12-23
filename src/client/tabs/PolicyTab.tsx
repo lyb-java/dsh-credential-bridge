@@ -242,6 +242,12 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
   );
   const sessionMode = draft.lock_mode === "dsh_session";
   const enablingSession = sessionMode && base.lock_mode !== "dsh_session";
+  const activeOtherAutoLocks = [
+    draft.lock_on_lock_screen ? t.policyLockScreen : "",
+    draft.lock_on_resume ? t.policyLockResume : "",
+  ]
+    .filter(Boolean)
+    .join(lang === "zh" ? "、" : ", ");
 
   return (
     <>
@@ -369,6 +375,12 @@ export function PolicyTab({ status, statusError, onRefresh, onToast }: TabProps)
             />
           </div>
         </div>
+
+        {!sessionMode && Number(draft.idle_lock_minutes) === 0 && activeOtherAutoLocks && (
+          <div className="kpb-notice warn" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
+            {fmt(t.idleOffOtherLocksOn, { triggers: activeOtherAutoLocks })}
+          </div>
+        )}
 
         {draft.approve_unknown_hosts && draft.approval_mode !== "dsh" && (
           <div className="kpb-notice" style={{ marginTop: 12, marginBottom: 0 }}>{t.policyMismatch}</div>

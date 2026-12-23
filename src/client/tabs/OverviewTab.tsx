@@ -41,6 +41,14 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
   const h = status?.health;
   const policy = status?.policy;
   const sessionMode = policy?.lockMode === "dsh_session" || h?.lock_mode === "dsh_session";
+  const idleLockOff =
+    !sessionMode && Number(policy?.idleLockMinutes ?? h?.idle_lock_minutes ?? 0) <= 0;
+  const activeOtherAutoLocks = [
+    policy?.lockOnLockScreen ? t.policyLockScreen : "",
+    policy?.lockOnResume ? t.policyLockResume : "",
+  ]
+    .filter(Boolean)
+    .join(lang === "zh" ? "、" : ", ");
   const currentVaultPath = (online && typeof h?.database === "string" && h.database) || status?.service?.database || "—";
   const vaultExists = online ? h?.database_exists === true : status?.service?.databaseExists === true;
   const now = useNow(1000, unlocked);
@@ -302,6 +310,11 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
               </div>
             </div>
           </div>
+          {idleLockOff && activeOtherAutoLocks && (
+            <div className="kpb-notice warn" role="status" style={{ marginBottom: 12 }}>
+              {fmt(t.idleOffOtherLocksOn, { triggers: activeOtherAutoLocks })}
+            </div>
+          )}
           <div className="kpb-meta-line">
             {h?.unlocked_at ? (
               <span>
@@ -487,6 +500,18 @@ export function OverviewTab({ status, statusError, onRefresh, onToast, onOpenTab
                     : t.idleLockOff}
               </div>
             </div>
+            {!sessionMode && (
+              <>
+                <div className="kpb-policy-item">
+                  <div className="k">{t.policyLockScreen}</div>
+                  <div className="v">{policy.lockOnLockScreen ? t.policyApprovalOn : t.policyApprovalOff}</div>
+                </div>
+                <div className="kpb-policy-item">
+                  <div className="k">{t.policyLockResume}</div>
+                  <div className="v">{policy.lockOnResume ? t.policyApprovalOn : t.policyApprovalOff}</div>
+                </div>
+              </>
+            )}
           </div>
           {policy.approveUnknownHosts && policy.approvalMode !== "dsh" && (
             <div className="kpb-notice" style={{ marginTop: 12, marginBottom: 0 }}>
