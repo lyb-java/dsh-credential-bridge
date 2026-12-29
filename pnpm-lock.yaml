@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@deepseek-ai/dsh-tools':
-        specifier: ^0.3.0-rc.1
+        specifier: '>=0.3.0-rc.1 <0.5.0-0'
         version: 0.3.0-rc.3(4d29ea3b186a2b7d1d8913f52aec08c5)
       react:
         specifier: ^18.2.0 || ^19.0.0
