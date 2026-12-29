@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — 2026-12-28
+
+### Added
+
+- **DSH 0.4.0-rc.1 support (0.3.x kept)** — `engines.dsh` is now `>=0.3.0-rc.2 <0.5.0-0`, and the `@deepseek-ai/dsh-tools` peer range accepts 0.3 and 0.4. The Host binds the Web authentication sub-service through `connection:authentication` on 0.4 and falls back to `connection.authentication` on 0.3 (`src/auth-context.ts`), so `/api/dsh-kp-bridge/*` keeps using `connection.admit()` on both lines. Verified against real 0.4 packages: `Config` schema parsing, all six `cred_*` tools through 0.4 `defineTool`/`tools.register`, `cred-status`/`cred-lock`/`cred-unlock` commands, and route registration. Also booted the packed 0.8.0 tarball in isolated DSH 0.3.0-rc.5 and 0.4.0-rc.1 Web hosts (separate `DSH_HOME`, test state dir and port): the Host loaded, the Client bundle was listed in the boot graph and served, `POST /api/dsh-kp-bridge/status` returned 200 through `connection.admit()`, and the broker started as a child of the DSH host on both lines. Broker lifecycle, credential protocol, `/secret` allowlist and lock modes are unchanged.
+- `tests/auth-context.test.mjs` pins the 0.3 dotted-key path, the 0.4 colon-key path (including the compatibility shim firing both keys), disposal rebinding, and thrown-key fallback.
+
 ## [0.7.2] — 2026-12-23
 
 ### Fixed

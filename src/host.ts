@@ -2,6 +2,7 @@ import Schema from "@deepseek-ai/schemastery";
 import { BrokerClient, retireLegacyAutostart, type BridgePluginConfig } from "./broker-client";
 import { makeRoutes, bridgeAuthRejection, sameOriginRequest } from "./routes";
 import { registerTools } from "./tools";
+import { bindConnectionAuthContext } from "./auth-context";
 
 export { BrokerClient, resolvePaths, retireLegacyAutostart } from "./broker-client";
 export { resolveConfig } from "./shared/state";
@@ -134,21 +135,19 @@ export function apply(ctx: any, config: any = {}): void {
   });
 
   ctx.inject(["webServer"], (sctx: any) => {
-    // DSH >= 0.3 resolves connection.admit() through connection.authentication;
-    // the handler must run in a context that injected that service.
+    // DSH 0.3 and 0.4 use different associated-service keys for the same
+    // connection.admit() service; the handler must run in a context that
+    // injected that service. See auth-context.ts for the compatibility bridge.
     let connectionContext: any = sctx;
-    try {
-      if (typeof sctx.inject === "function") {
-        sctx.inject(["connection.authentication"], (actx: any) => {
-          connectionContext = actx;
-          actx.effect(() => () => {
-            if (connectionContext === actx) connectionContext = sctx;
-          }, "kp-bridge: connection auth context");
-        });
-      }
-    } catch {
-      /* older hosts: keep sctx */
-    }
+    bindConnectionAuthContext(
+      sctx,
+      (actx) => {
+        connectionContext = actx;
+      },
+      (actx) => {
+        if (connectionContext === actx) connectionContext = sctx;
+      },
+    );
 
     const guard = (req: any, res: any): boolean => {
       let connection: any;

@@ -39,7 +39,7 @@ assert.throws(() => Config({ stateDir: 42 }), /stateDir/);
 // resolves the lower bound from there.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-assert.equal(pkg.engines.dsh, ">=0.3.0-rc.2 <0.4.0-0");
+assert.equal(pkg.engines.dsh, ">=0.3.0-rc.2 <0.5.0-0");
 assert.equal(pkg.dsh.engines, undefined);
 
 console.log("config schema tests passed");
