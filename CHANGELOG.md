@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] — 2026-12-30
+
+### Fixed
+
+- **Keep-unlocked session mode still locked on screen lock** — with `security.lock_mode: "dsh_session"` the broker's PowerShell lock-screen watcher was started whenever `lock_on_lock_screen` was true and its callback called `lockNow("session-lock")` directly, bypassing `Broker.checkSessionGuards()`. The watcher now starts only in Standard mode (`Broker.shouldWatchLockScreen()`), and lock-screen callbacks go through `Broker.lockOnLockScreen()`, which re-checks the live config so a queued event or a hot switch to `dsh_session` can never lock the vault. `lib/broker.js` rebuilt.
+
+### Tests
+
+- `tests/broker-unit.test.mjs` asserts `dsh_session` disables the desktop lock watcher, ignores a residual lock-screen event without locking, and restores both after switching back to Standard.
+
 ## [0.8.0] — 2026-12-28
 
 ### Added

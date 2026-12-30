@@ -846,6 +846,11 @@ test("unit: dsh_session lock mode suppresses auto-lock, auto-unlock and DPAPI re
   assert.equal(b.desktopProbe(), true);
   assert.equal(b.checkSessionGuards(3000, 900), false);
   assert.equal(vault.isLocked(), false);
+  // 真正的 PowerShell 锁屏监听走独立的 shouldWatchLockScreen/lockOnLockScreen
+  // 路径（不走上面的 desktopProbe），会话保持模式下也必须关闭且忽略残留事件。
+  assert.equal(b.shouldWatchLockScreen(), false);
+  assert.equal(b.lockOnLockScreen(), false);
+  assert.equal(vault.isLocked(), false);
 
   // No DPAPI auto-unlock and no fresh remembered master in this mode.
   const auto = await b.tryAutoUnlock(null);
@@ -863,6 +868,11 @@ test("unit: dsh_session lock mode suppresses auto-lock, auto-unlock and DPAPI re
   const back = await b.updateSettings({ lock_mode: "standard" }, mod.loadConfig);
   assert.equal(back.security.lock_mode, "standard");
   assert.equal(fs.existsSync(masterFile), false);
+  await vault.doUnlock(MASTER);
+  b.touch();
+  assert.equal(b.shouldWatchLockScreen(), true);
+  assert.equal(b.lockOnLockScreen(), true);
+  assert.equal(vault.isLocked(), true);
   await vault.doUnlock(MASTER);
   b.touch();
   assert.equal(b.autoLockIfIdle(b.lastActivity + 1801), true);

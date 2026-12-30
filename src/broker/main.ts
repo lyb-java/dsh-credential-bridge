@@ -188,11 +188,13 @@ async function main(): Promise<number> {
 
   let watcher: DesktopLockWatcher | null = null;
   const syncWatcher = () => {
-    const want = Boolean(broker.cfg?.security?.lock_on_lock_screen);
+    // 会话保持模式下不启动锁屏监听；判断统一走 Broker，避免配置与实现漂移。
+    const want = broker.shouldWatchLockScreen();
     if (want && !watcher) {
       watcher = startDesktopLockWatcher(() => {
         try {
-          broker.lockNow("session-lock");
+          // 回调再次校验当前模式，覆盖热切换配置与已排队锁屏事件的竞态。
+          broker.lockOnLockScreen();
         } catch {
           /* ignore */
         }

@@ -109,6 +109,18 @@ export class Broker {
     return true;
   }
 
+  /** 只有标准模式才需要锁屏监听；会话保持模式不随锁屏锁定。 */
+  shouldWatchLockScreen(): boolean {
+    const sec = this.cfg?.security || {};
+    return sec.lock_mode !== "dsh_session" && Boolean(sec.lock_on_lock_screen);
+  }
+
+  /** 处理锁屏事件时再读一次当前配置，避免热切换会话保持模式后遗留事件误锁。 */
+  lockOnLockScreen(): boolean {
+    if (!this.shouldWatchLockScreen()) return false;
+    return this.lockNow("session-lock");
+  }
+
   /**
    * Best-effort lock-screen and sleep/resume detection. The desktop probe is
    * injected (main wires the PowerShell watcher; tests inject a stub).
